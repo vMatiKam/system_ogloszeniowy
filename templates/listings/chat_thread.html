@@ -5,7 +5,7 @@
     <div class="col-md-8">
         <!-- Nagłówek chatu -->
         <div class="card shadow-sm border-0 mb-3">
-            <div class="card-header bg-white py-3 d-flex align-items-center justify-content-between">
+            <div class="card-header bg-white py-3 d-flex align-items-center justify-content-between flex-wrap gap-2">
                 <div class="d-flex align-items-center gap-3">
                     <a href="{% url 'inbox' %}" class="btn btn-sm btn-outline-secondary">← Powrót</a>
                     <div class="bg-primary text-white rounded-circle d-flex align-items-center justify-content-center fw-bold" style="width: 40px; height: 40px;">
@@ -16,14 +16,30 @@
                         <small class="text-muted">Dotyczy: <a href="{% url 'listing_detail' slug=listing.slug %}" class="text-decoration-none fw-semibold">{{ listing.title }}</a> ({{ listing.display_price }})</small>
                     </div>
                 </div>
+
+                <!-- Przycisk zgłaszania nadużyć -->
+                <button type="button" class="btn btn-outline-danger btn-sm" data-bs-toggle="modal" data-bs-target="#reportModal">
+                    🚩 Zgłoś rozmowę
+                </button>
             </div>
-            
+
             <!-- Okno konwersacji -->
             <div class="card-body bg-light p-4" style="height: 450px; overflow-y: auto;" id="chatWindow">
                 {% for msg in chat_messages %}
                     <div class="d-flex mb-3 {% if msg.sender == user %}justify-content-end{% else %}justify-content-start{% endif %}">
                         <div class="p-3 rounded-3 shadow-sm {% if msg.sender == user %}bg-primary text-white{% else %}bg-white text-dark{% endif %}" style="max-width: 75%;">
-                            <p class="mb-1 text-break">{{ msg.content }}</p>
+                            {% if msg.image %}
+                                <div class="mb-2">
+                                    <a href="{{ msg.image.url }}" target="_blank" title="Kliknij, aby otworzyć pełne zdjęcie">
+                                        <img src="{{ msg.image.url }}" class="img-fluid rounded border" style="max-height: 220px; object-fit: contain;" alt="Załącznik">
+                                    </a>
+                                </div>
+                            {% endif %}
+
+                            {% if msg.content %}
+                                <p class="mb-1 text-break" style="white-space: pre-line;">{{ msg.content }}</p>
+                            {% endif %}
+
                             <small class="d-block text-end opacity-75" style="font-size: 0.75rem;">
                                 {{ msg.created_at|date:"d.m H:i" }}
                             </small>
@@ -34,14 +50,54 @@
                 {% endfor %}
             </div>
 
-            <!-- Formularz wysyłania -->
-            <div class="card-footer bg-white p-3 border-0">
-                <form method="POST" class="d-flex gap-2">
-                    {% csrf_token %}
-                    <input type="text" name="content" class="form-control" placeholder="Wpisz wiadomość dotyczącą {{ listing.title }}..." required autocomplete="off">
-                    <button type="submit" class="btn btn-primary px-4">Wyślij</button>
-                </form>
+            <!-- Formularz wysyłania lub informacja o archiwizacji -->
+            <div class="card-footer bg-white p-3 border-top">
+                {% if is_thread_archived %}
+                    <div class="alert alert-secondary mb-0 text-center small fw-semibold">
+                        📦 Ogłoszenie zostało zarchiwizowane – konwersacja jest w trybie tylko do odczytu.
+                    </div>
+                {% else %}
+                    <form method="POST" enctype="multipart/form-data">
+                        {% csrf_token %}
+                        <div class="d-flex gap-2 mb-2">
+                            <input type="text" name="content" class="form-control" placeholder="Wpisz wiadomość dotyczącą {{ listing.title }}..." autocomplete="off">
+                            <button type="submit" class="btn btn-primary px-4">Wyślij</button>
+                        </div>
+                        <div class="d-flex align-items-center gap-2">
+                            <label for="chatImageInput" class="small text-muted mb-0">📎 Załącz zdjęcie:</label>
+                            <input type="file" name="image" id="chatImageInput" accept="image/*" class="form-control form-control-sm" style="max-width: 300px;">
+                        </div>
+                    </form>
+                {% endif %}
             </div>
+        </div>
+    </div>
+</div>
+
+<!-- Modal zgłaszania nadużycia -->
+<div class="modal fade" id="reportModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <form method="POST" action="{% url 'report_conversation' listing_slug=listing.slug username=partner.username %}">
+                {% csrf_token %}
+                <div class="modal-header">
+                    <h5 class="modal-title text-danger fw-bold">🚩 Zgłoś nadużycie w rozmowie</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Zamknij"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="small text-muted">
+                        Zgłaszasz użytkownika <strong>{{ partner.username }}</strong>. System AI wstępnie przeanalizuje historię tej konwersacji i przekaże sprawę do moderatora.
+                    </p>
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Opisz powód zgłoszenia:</label>
+                        <textarea name="reason" class="form-control" rows="3" placeholder="Np. próba wyłudzenia danych / link phishingowy / obraźliwe treści..." required></textarea>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-light" data-bs-dismiss="modal">Anuluj</button>
+                    <button type="submit" class="btn btn-danger">Wyślij zgłoszenie</button>
+                </div>
+            </form>
         </div>
     </div>
 </div>

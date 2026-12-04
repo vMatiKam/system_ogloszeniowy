@@ -13,12 +13,16 @@
                             {{ item.partner.username|slice:":1"|upper }}
                         </div>
                         <div>
-                            <div class="d-flex align-items-center gap-2">
+                            <div class="d-flex align-items-center gap-2 flex-wrap">
                                 <h5 class="mb-0 text-dark fw-bold">{{ item.partner.username }}</h5>
                                 <span class="badge bg-secondary">📌 {{ item.listing.title }}</span>
+                                {% if item.listing.status == 'archived' or item.last_message.is_archived %}
+                                    <span class="badge bg-dark">📦 Archiwum</span>
+                                {% endif %}
                             </div>
                             <p class="mb-0 text-muted small text-truncate mt-1" style="max-width: 350px;">
                                 {% if item.last_message.sender == user %}Ty: {% endif %}
+                                {% if item.last_message.image %}📷 [Zdjęcie] {% endif %}
                                 {{ item.last_message.content }}
                             </p>
                         </div>

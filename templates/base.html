@@ -11,8 +11,7 @@
     <nav class="navbar navbar-expand-lg navbar-dark bg-dark mb-4 shadow-sm">
         <div class="container">
             <a class="navbar-brand fw-bold" href="{% url 'listing_list' %}">Serwis Ogłoszeniowy</a>
-            
-            <!-- Przycisk menu dla urządzeń mobilnych -->
+
             <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav" aria-controls="navbarNav" aria-expanded="false" aria-label="Toggle navigation">
                 <span class="navbar-toggler-icon"></span>
             </button>
@@ -20,6 +19,9 @@
             <div class="collapse navbar-collapse" id="navbarNav">
                 <div class="navbar-nav ms-auto align-items-lg-center">
                     {% if user.is_authenticated %}
+                        {% if user.is_staff %}
+                            <a class="nav-link text-warning fw-bold" href="{% url 'moderator_panel' %}">🛡️ Moderacja</a>
+                        {% endif %}
                         <a class="nav-link" href="{% url 'my_favorites' %}">❤️ Ulubione</a>
                         <a class="nav-link" href="{% url 'my_listings' %}">📦 Moje ogłoszenia</a>
                         <a class="nav-link position-relative" href="{% url 'inbox' %}">
@@ -31,7 +33,7 @@
                         {% endif %}
                         </a>
                         <a class="nav-link fw-semibold" href="{% url 'profile' %}">👤 Moje konto</a>
-                        
+
                         <form action="{% url 'logout' %}" method="post" class="d-inline ms-lg-2">
                             {% csrf_token %}
                             <button type="submit" class="btn btn-outline-light btn-sm">Wyloguj</button>
