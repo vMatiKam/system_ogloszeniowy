@@ -25,6 +25,11 @@ def register_view(request):
             protocol = 'https' if request.is_secure() else 'http'
             activation_link = f"{protocol}://{request.get_host()}/accounts/activate/{token}/"
 
+            print(f"\n==========================================", flush=True)
+            print(f"CZYSTY LINK AKTYWACYJNY DLA {user.username}:", flush=True)
+            print(activation_link, flush=True)
+            print(f"==========================================\n", flush=True)
+
             mail_subject = 'Aktywacja konta w serwisie ogłoszeniowym'
             message = f"Cześć {user.username}!\n\nKliknij poniższy link, aby aktywować konto:\n{activation_link}"
 
