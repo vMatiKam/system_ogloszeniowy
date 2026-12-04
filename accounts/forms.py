@@ -58,16 +58,16 @@ class UserUpdateForm(forms.ModelForm):
 class ProfileUpdateForm(forms.ModelForm):
     class Meta:
         model = UserProfile
-        fields = ['phone_number', 'city', 'show_phone', 'email_notifications']
+        fields = ['phone_number', 'location', 'show_phone', 'email_notifications']
         labels = {
             'phone_number': 'Numer telefonu',
-            'city': 'Miejscowość / Miasto',
+            'location': 'Miejscowość / Miasto',
             'show_phone': 'Pokazuj numer telefonu w ogłoszeniach',
             'email_notifications': 'Otrzymuj powiadomienia e-mail o nowych wiadomościach (gdy jesteś offline)',
         }
         widgets = {
             'phone_number': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'np. 500 600 700'}),
-            'city': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'np. Bydgoszcz'}),
+            'location': forms.Select(attrs={'class': 'form-select'}),
             'show_phone': forms.CheckboxInput(attrs={'class': 'form-check-input'}),
             'email_notifications': forms.CheckboxInput(attrs={'class': 'form-check-input'}),
         }

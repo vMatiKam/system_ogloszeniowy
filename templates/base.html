@@ -30,7 +30,7 @@
                             </span>
                         {% endif %}
                         </a>
-                        <a class="nav-link fw-semibold" href="{% url 'profile' %}">Konto {{ user.username }}</a>
+                        <a class="nav-link fw-semibold" href="{% url 'profile' %}">👤 Moje konto</a>
                         
                         <form action="{% url 'logout' %}" method="post" class="d-inline ms-lg-2">
                             {% csrf_token %}
