@@ -73,22 +73,49 @@
             <a href="{% url 'listing_list' %}?clear=1" class="btn btn-outline-secondary btn-sm w-100 mt-2">Wyczyść filtry</a>
         </form>
 
-        <!-- Drzewo kategorii z podkategoriami -->
+        <!-- Rozwijane drzewo kategorii z podkategoriami -->
         <div class="list-group shadow-sm">
-            <a href="{% url 'listing_list' %}" class="list-group-item list-group-item-action {% if not selected_category %}active{% endif %}">
+            <a href="{% url 'listing_list' %}?per_page={{ per_page }}"
+               class="list-group-item list-group-item-action {% if not selected_category %}active{% endif %}">
                 Wszystkie kategorie
             </a>
+
             {% for cat in categories %}
-                <a href="{% url 'listing_list' %}?category={{ cat.slug }}&per_page={{ per_page }}"
-                   class="list-group-item list-group-item-action fw-semibold {% if selected_category.slug == cat.slug %}active{% endif %}">
-                    {{ cat.name }}
-                </a>
-                {% for subcat in cat.children.all %}
-                    <a href="{% url 'listing_list' %}?category={{ subcat.slug }}&per_page={{ per_page }}"
-                       class="list-group-item list-group-item-action ps-4 small {% if selected_category.slug == subcat.slug %}active{% endif %}">
-                        ↳ {{ subcat.name }}
-                    </a>
-                {% endfor %}
+                <div class="list-group-item p-0 {% if selected_category.slug == cat.slug %}active{% endif %}">
+                    <div class="d-flex justify-content-between align-items-center">
+                        <!-- Kliknięcie w nazwę kategorii filtruje po całej kategorii -->
+                        <a href="{% url 'listing_list' %}?category={{ cat.slug }}&per_page={{ per_page }}"
+                           class="flex-grow-1 text-decoration-none px-3 py-2 fw-semibold {% if selected_category.slug == cat.slug %}text-white{% else %}text-dark{% endif %}">
+                            {{ cat.name }}
+                        </a>
+
+                        <!-- Kliknięcie w strzałkę rozwija/zwija podkategorie bez przeładowania strony -->
+                        {% if cat.children.all %}
+                            <button class="btn btn-sm border-0 px-3 py-2 {% if selected_category.slug == cat.slug %}text-white{% else %}text-muted{% endif %}"
+                                    type="button"
+                                    data-bs-toggle="collapse"
+                                    data-bs-target="#subcats-{{ cat.id }}"
+                                    aria-expanded="{% if selected_category.slug == cat.slug or selected_category.parent_id == cat.id %}true{% else %}false{% endif %}"
+                                    title="Rozwiń podkategorie">
+                                ▾
+                            </button>
+                        {% endif %}
+                    </div>
+                </div>
+
+                {% if cat.children.all %}
+                    <div class="collapse {% if selected_category.slug == cat.slug or selected_category.parent_id == cat.id %}show{% endif %}"
+                         id="subcats-{{ cat.id }}">
+                        <div class="list-group list-group-flush border-bottom">
+                            {% for subcat in cat.children.all %}
+                                <a href="{% url 'listing_list' %}?category={{ subcat.slug }}&per_page={{ per_page }}"
+                                   class="list-group-item list-group-item-action ps-4 py-2 small {% if selected_category.slug == subcat.slug %}active{% else %}bg-light{% endif %}">
+                                    ↳ {{ subcat.name }}
+                                </a>
+                            {% endfor %}
+                        </div>
+                    </div>
+                {% endif %}
             {% endfor %}
         </div>
     </div>

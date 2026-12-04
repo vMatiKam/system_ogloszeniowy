@@ -4,6 +4,19 @@ from listings.models import Category
 
 CATEGORIES_TREE = [
     {
+        "name": "Wydarzenia i Spotkania",
+        "order": 0,
+        "custom_fields": ["Data wydarzenia", "Godzina", "Miejsce / Obiekt", "Organizator"],
+        "children": [
+            {"name": "Koncerty i festiwale", "custom_fields": ["Data wydarzenia", "Artysta / Zespół", "Miejsce", "Rodzaj biletu"]},
+            {"name": "Bilety i wejściówki", "custom_fields": ["Data wydarzenia", "Liczba biletów", "Sektor / Rząd"]},
+            {"name": "Warsztaty, szkolenia i konferencje", "custom_fields": ["Data wydarzenia", "Tematyka", "Tryb (stacjonarnie/online)"]},
+            {"name": "Wydarzenia sportowe i rekreacyjne", "custom_fields": ["Data wydarzenia", "Dyscyplina", "Poziom zaawansowania"]},
+            {"name": "Spotkania lokalne i hobby", "custom_fields": ["Data wydarzenia", "Godzina", "Miejsce spotkania"]},
+            {"name": "Teatr, kino i wystawy", "custom_fields": ["Data wydarzenia", "Tytuł", "Miejsce"]},
+        ],
+    },
+    {
         "name": "Elektronika",
         "order": 1,
         "custom_fields": ["Marka", "Model", "Gwarancja"],
@@ -105,13 +118,13 @@ CATEGORIES_TREE = [
 
 
 class Command(BaseCommand):
-    help = "Zasila bazę danych drzewem kategorii i podkategorii"
+    help = "Zasila i aktualizuje drzewo kategorii oraz podkategorii"
 
     def handle(self, *args, **kwargs):
         created_count = 0
         for cat_data in CATEGORIES_TREE:
             parent_slug = slugify(cat_data["name"])
-            parent_obj, created = Category.objects.get_or_create(
+            parent_obj, created = Category.objects.update_or_create(
                 slug=parent_slug,
                 defaults={
                     "name": cat_data["name"],
@@ -125,7 +138,7 @@ class Command(BaseCommand):
 
             for idx, sub_data in enumerate(cat_data.get("children", []), start=1):
                 sub_slug = slugify(f"{cat_data['name']}-{sub_data['name']}")
-                _, sub_created = Category.objects.get_or_create(
+                _, sub_created = Category.objects.update_or_create(
                     slug=sub_slug,
                     defaults={
                         "name": sub_data["name"],
@@ -137,4 +150,4 @@ class Command(BaseCommand):
                 if sub_created:
                     created_count += 1
 
-        self.stdout.write(self.style.SUCCESS(f"Gotowe! Dodano {created_count} kategorii i podkategorii."))
+        self.stdout.write(self.style.SUCCESS(f"Gotowe! Utworzono {created_count} nowych kategorii/podkategorii oraz zaktualizowano kolejność."))
