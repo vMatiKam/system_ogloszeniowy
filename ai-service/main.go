@@ -63,6 +63,7 @@ var semanticGroups = [][]string{
 	{"meble", "szafa", "biurko", "stol", "lozko", "regal", "komoda"},
 	{"praca", "zlecenie", "usluga", "pomoc", "korepetycje", "naprawa", "serwis"},
 	{"darmowe", "za darmo", "bezplatnie", "oddam", "gratis", "prezent"},
+	{"ksiazka", "ksiazki", "lektura", "czytanie", "czytania", "powiesc", "podrecznik", "literatura", "biblioteka", "czytelnia"},
 }
 
 func normalizePolish(s string) string {
@@ -281,7 +282,7 @@ func searchHandler(w http.ResponseWriter, r *http.Request) {
 	queryTokens := tokenize(req.Query)
 	expandedQuery := expandWithSynonyms(queryTokens)
 
-	var results []SearchResult
+	results := make([]SearchResult, 0)
 	for _, item := range req.Listings {
 		titleNorm := normalizePolish(item.Title)
 		descNorm := normalizePolish(item.Description)

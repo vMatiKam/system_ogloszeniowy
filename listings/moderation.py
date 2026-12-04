@@ -34,7 +34,7 @@ def analyze_content_with_ai(text="", image_url="", context="general"):
             timeout=5
         )
         if resp.status_code == 200:
-            data = resp.json()
+            data = resp.json() or {}
             return (
                 bool(data.get("is_approved", True)),
                 int(data.get("risk_score", 0)),
@@ -78,7 +78,8 @@ def semantic_search_with_ai(query, listings_qs):
             timeout=5
         )
         if resp.status_code == 200:
-            results = resp.json().get("results", [])
+            data = resp.json() or {}
+            results = data.get("results") or []
             return [r["id"] for r in results]
     except requests.RequestException:
         pass
