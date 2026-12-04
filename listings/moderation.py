@@ -1,24 +1,86 @@
+import os
 import re
+import requests
 
-# Przykładowa lista słów zakazanych/obelżywych (heurystyka pod moderację AI)
 FORBIDDEN_WORDS = ['scam', 'oszust', 'spam', 'kurwa', 'chuj', 'jebac', 'debil']
 
-def analyze_text_content(text):
-    """
-    Analizuje treść wiadomości/komentarza.
-    Zwraca krotkę: (is_approved, flag_reason)
-    """
-    text_lower = text.lower()
-    
-    # 1. Wykrywanie zabronionych słów
+
+def _local_fallback_moderation(text):
+    text_lower = (text or "").lower()
     for word in FORBIDDEN_WORDS:
         if word in text_lower:
-            return False, f"Wykryto niedozwolone słowo: '{word}'"
+            return False, 90, f"Wykryto niedozwolone słowo: '{word}'"
 
-    # 2. Wykrywanie prób wyłudzeń (np. numerów kart płatniczych)
     card_pattern = r'\b(?:\d[ -]*?){13,16}\b'
-    if re.search(card_pattern, text):
-        return False, "Wykryto potencjalny numer karty płatniczej (ryzyko oszustwa)."
+    if re.search(card_pattern, text_lower):
+        return False, 95, "Wykryto potencjalny numer karty płatniczej (ryzyko oszustwa)."
 
-    # Jeśli treść jest czysta:
-    return True, None
+    return True, 5, "Zweryfikowano lokalnie."
+
+
+def analyze_content_with_ai(text="", image_url="", context="general"):
+    """
+    Wysyła tekst i/lub URL zdjęcia z Cloudinary do mikroserwisu AI w Go.
+    Zwraca krotkę: (is_approved: bool, risk_score: int, reason: str)
+    """
+    ai_service_url = os.getenv("AI_SERVICE_URL", "").rstrip("/")
+    if not ai_service_url:
+        return _local_fallback_moderation(text)
+
+    try:
+        resp = requests.post(
+            f"{ai_service_url}/api/v1/moderate",
+            json={"text": text or "", "image_url": image_url or "", "context": context},
+            timeout=5
+        )
+        if resp.status_code == 200:
+            data = resp.json()
+            return (
+                bool(data.get("is_approved", True)),
+                int(data.get("risk_score", 0)),
+                str(data.get("reason", ""))
+            )
+    except requests.RequestException:
+        pass
+
+    return _local_fallback_moderation(text)
+
+
+def analyze_text_content(text):
+    """Zachowanie kompatybilności wstecznej dla istniejących wywołań w views.py."""
+    is_approved, _, reason = analyze_content_with_ai(text=text)
+    return is_approved, (None if is_approved else reason)
+
+
+def semantic_search_with_ai(query, listings_qs):
+    """
+    Odpytuje mikroserwis w Go o semantyczne dopasowanie ogłoszeń.
+    Zwraca posortowaną listę ID ogłoszeń lub None (gdy mikroserwis niedostępny).
+    """
+    ai_service_url = os.getenv("AI_SERVICE_URL", "").rstrip("/")
+    if not ai_service_url or not query:
+        return None
+
+    payload_items = [
+        {
+            "id": item.id,
+            "title": item.title,
+            "description": item.description[:500],
+            "category": item.category.name if item.category else "",
+        }
+        for item in listings_qs[:200]
+    ]
+
+    try:
+        resp = requests.post(
+            f"{ai_service_url}/api/v1/search",
+            json={"query": query, "listings": payload_items},
+            timeout=5
+        )
+        if resp.status_code == 200:
+            results = resp.json().get("results", [])
+            return [r["id"] for r in results]
+    except requests.RequestException:
+        pass
+
+    return None

@@ -162,3 +162,6 @@ DEFAULT_FROM_EMAIL = 'no-reply@system-ogloszeniowy.pl'
 
 LOGIN_REDIRECT_URL = '/'
 LOGOUT_REDIRECT_URL = '/'
+
+# Adres mikroserwisu AI w Go
+AI_SERVICE_URL = os.environ.get('AI_SERVICE_URL', '')

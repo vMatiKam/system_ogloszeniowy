@@ -11,7 +11,7 @@ from django.conf import settings
 
 from .models import Listing, ListingImage, Category, PrivateMessage, ListingComment, Favorite, Location, AbuseReport
 from .forms import ListingForm, MessageForm, ListingCommentForm
-from .moderation import analyze_text_content
+from .moderation import analyze_text_content, analyze_content_with_ai, semantic_search_with_ai
 
 
 def haversine_km(lat1, lon1, lat2, lon2):
@@ -24,7 +24,7 @@ def haversine_km(lat1, lon1, lat2, lon2):
     return 2 * R * math.atan2(math.sqrt(a), math.sqrt(1 - a))
 
 
-# 1. Wyszukiwarka, filtrowanie (w tym dystans km) i konfigurowalna paginacja
+# 1. Wyszukiwarka (klasyczna + semantyczna AI w Go), filtrowanie i paginacja
 def listing_list(request):
     listings_qs = Listing.objects.filter(status='active').select_related('category', 'location_ref', 'owner').prefetch_related('images')
     categories = Category.objects.filter(parent=None).prefetch_related('children')
@@ -38,7 +38,6 @@ def listing_list(request):
     price_max = request.GET.get('price_max', '')
     sort_by = request.GET.get('sort', '-created_at')
 
-    # Domyślnie pobieramy miejscowość z profilu użytkownika, jeśli nie wybrał innej i nie kliknął "Wyczyść filtry"
     user_profile_location_id = None
     if request.user.is_authenticated and hasattr(request.user, 'profile') and request.user.profile.location_id:
         user_profile_location_id = request.user.profile.location_id
@@ -53,7 +52,6 @@ def listing_list(request):
         location_id = ''
         radius_str = '0'
 
-    # Konfigurowalna liczba ogłoszeń na stronę (10, 20, 50)
     try:
         per_page = int(request.GET.get('per_page', 10))
         if per_page not in [10, 20, 50]:
@@ -71,9 +69,6 @@ def listing_list(request):
         selected_category = get_object_or_404(Category, slug=category_slug)
         subcat_ids = list(selected_category.children.values_list('id', flat=True))
         listings_qs = listings_qs.filter(category_id__in=[selected_category.id] + subcat_ids)
-
-    if query:
-        listings_qs = listings_qs.filter(Q(title__icontains=query) | Q(description__icontains=query))
 
     if condition:
         listings_qs = listings_qs.filter(condition=condition)
@@ -94,7 +89,16 @@ def listing_list(request):
     if sort_by in allowed_sorts:
         listings_qs = listings_qs.order_by(sort_by)
 
-    # Filtrowanie po lokalizacji i promieniu odległości
+    # Wyszukiwanie semantyczne przez mikroserwis Go AI (z fallbackiem do klasycznego SQL)
+    used_ai_search = False
+    if query:
+        ai_matched_ids = semantic_search_with_ai(query, listings_qs)
+        if ai_matched_ids is not None:
+            used_ai_search = True
+            listings_qs = listings_qs.filter(id__in=ai_matched_ids)
+        else:
+            listings_qs = listings_qs.filter(Q(title__icontains=query) | Q(description__icontains=query))
+
     selected_location = None
     if location_id:
         selected_location = Location.objects.filter(id=location_id).first()
@@ -113,12 +117,10 @@ def listing_list(request):
                 filtered_by_distance.append(item)
         listings_list = filtered_by_distance
 
-    # Paginacja
     paginator = Paginator(listings_list, per_page)
     page_number = request.GET.get('page')
     page_obj = paginator.get_page(page_number)
 
-    # Zachowanie wszystkich parametrów URL oprócz 'page'
     query_params = request.GET.copy()
     if 'page' in query_params:
         del query_params['page']
@@ -140,6 +142,7 @@ def listing_list(request):
         'per_page': per_page,
         'filter_querystring': filter_querystring,
         'query': query,
+        'used_ai_search': used_ai_search,
         'condition': condition,
         'price_min': price_min,
         'price_max': price_max,
@@ -154,7 +157,6 @@ def listing_detail(request, slug):
     listing = get_object_or_404(Listing.objects.prefetch_related('images'), slug=slug)
     comments = listing.comments.filter(is_approved_by_ai=True)
 
-    # Zapis do historii 10 ostatnio przeglądanych ogłoszeń w sesji
     recent_ids = request.session.get('recently_viewed', [])
     if listing.id in recent_ids:
         recent_ids.remove(listing.id)
@@ -176,7 +178,7 @@ def listing_detail(request, slug):
             comment.listing = listing
             comment.author = request.user
 
-            is_clean, reason = analyze_text_content(comment.content)
+            is_clean, _, reason = analyze_content_with_ai(text=comment.content, context="comment")
             if not is_clean:
                 comment.is_approved_by_ai = False
                 comment.ai_flag_reason = reason
@@ -212,7 +214,15 @@ def listing_create(request):
             listing = form.save(commit=False)
             listing.owner = request.user
 
-            # Zapis dynamicznych parametrów z formularza
+            # Moderacja treści ogłoszenia przez AI
+            is_clean, _, reason = analyze_content_with_ai(
+                text=f"{listing.title}\n{listing.description}",
+                context="listing"
+            )
+            if not is_clean:
+                messages.error(request, f"Ogłoszenie zablokowane przez moderację AI: {reason}")
+                return render(request, 'listings/listing_create.html', {'form': form})
+
             param_keys = request.POST.getlist('param_key')
             param_vals = request.POST.getlist('param_val')
             extra = {}
@@ -220,16 +230,23 @@ def listing_create(request):
                 if k.strip() and v.strip():
                     extra[k.strip()] = v.strip()
             listing.extra_attributes = extra
-
             listing.save()
 
-            # Zapis wielu zdjęć na Cloudinary
+            # Zapis wielu zdjęć na Cloudinary + weryfikacja obrazów przez mikroserwis Go AI
+            rejected_photos = 0
             for idx, f in enumerate(files):
-                ListingImage.objects.create(
+                img_obj = ListingImage.objects.create(
                     listing=listing,
                     image=f,
                     is_main=(idx == 0)
                 )
+                img_ok, _, _ = analyze_content_with_ai(image_url=img_obj.image.url, context="listing_image")
+                if not img_ok:
+                    img_obj.delete()
+                    rejected_photos += 1
+
+            if rejected_photos > 0:
+                messages.warning(request, f"Odrzucono {rejected_photos} zdjęć niezgodnych z regulaminem przez moderację AI.")
 
             messages.success(request, 'Twoje ogłoszenie zostało pomyślnie dodane!')
             return redirect('listing_detail', slug=listing.slug)
@@ -282,18 +299,20 @@ def listing_edit(request, slug):
             listing.extra_attributes = extra
             listing.save()
 
-            # Usuwanie zaznaczonych starych zdjęć
             if delete_ids:
                 listing.images.filter(id__in=delete_ids).delete()
 
-            # Dodawanie nowych zdjęć
             has_main = listing.images.filter(is_main=True).exists()
             for idx, f in enumerate(files):
-                ListingImage.objects.create(
+                img_obj = ListingImage.objects.create(
                     listing=listing,
                     image=f,
                     is_main=(not has_main and idx == 0)
                 )
+                img_ok, _, _ = analyze_content_with_ai(image_url=img_obj.image.url, context="listing_image")
+                if not img_ok:
+                    img_obj.delete()
+                    messages.warning(request, "Jedno ze zdjęć zostało odrzucone przez moderację AI.")
 
             messages.success(request, 'Ogłoszenie zostało zaktualizowane!')
             return redirect('listing_detail', slug=listing.slug)
@@ -332,7 +351,6 @@ def toggle_archive(request, slug):
     if listing.status != 'archived':
         listing.status = 'archived'
         listing.save()
-        # Automatyczna archiwizacja powiązanych konwersacji
         PrivateMessage.objects.filter(listing=listing).update(is_archived=True)
         messages.info(request, f'Ogłoszenie "{listing.title}" oraz powiązane konwersacje zostały przeniesione do archiwum.')
     else:
@@ -383,7 +401,7 @@ def notify_recipient_if_offline(request, recipient, sender, listing):
         )
 
 
-# 6. Moduł konwersacji (ze zdjęciami, archiwizacją i zgłoszeniami nadużyć)
+# 6. Moduł konwersacji (ze zdjęciami, moderacją Go AI, archiwizacją i zgłoszeniami)
 @login_required
 def send_message(request, listing_slug):
     listing = get_object_or_404(Listing, slug=listing_slug, status='active')
@@ -403,19 +421,20 @@ def send_message(request, listing_slug):
             msg.listing = listing
             msg.sender = request.user
             msg.recipient = listing.owner
+            msg.save()
 
-            is_clean, reason = analyze_text_content(msg.content or "")
+            img_url = msg.image.url if msg.image else ""
+            is_clean, _, reason = analyze_content_with_ai(text=msg.content or "", image_url=img_url, context="message")
             if not is_clean:
                 msg.is_blocked_by_ai = True
                 msg.ai_flag_reason = reason
-                msg.save()
+                msg.save(update_fields=['is_blocked_by_ai', 'ai_flag_reason'])
                 messages.error(request, f"Wiadomość zablokowana przez moderację AI: {reason}")
                 return redirect('listing_detail', slug=listing.slug)
-            else:
-                msg.save()
-                notify_recipient_if_offline(request, listing.owner, request.user, listing)
-                messages.success(request, "Wiadomość została wysłana!")
-                return redirect('chat_thread', listing_slug=listing.slug, username=listing.owner.username)
+
+            notify_recipient_if_offline(request, listing.owner, request.user, listing)
+            messages.success(request, "Wiadomość została wysłana!")
+            return redirect('chat_thread', listing_slug=listing.slug, username=listing.owner.username)
     else:
         form = MessageForm()
 
@@ -493,15 +512,16 @@ def chat_thread_view(request, listing_slug, username):
             msg.sender = user
             msg.recipient = partner
             msg.listing = listing
+            msg.save()
 
-            is_clean, reason = analyze_text_content(msg.content or "")
+            img_url = msg.image.url if msg.image else ""
+            is_clean, _, reason = analyze_content_with_ai(text=msg.content or "", image_url=img_url, context="message")
             if not is_clean:
                 msg.is_blocked_by_ai = True
                 msg.ai_flag_reason = reason
-                msg.save()
+                msg.save(update_fields=['is_blocked_by_ai', 'ai_flag_reason'])
                 messages.error(request, f"Wiadomość zablokowana przez moderację AI: {reason}")
             else:
-                msg.save()
                 notify_recipient_if_offline(request, partner, user, listing)
 
             return redirect('chat_thread', listing_slug=listing.slug, username=partner.username)
@@ -517,7 +537,7 @@ def chat_thread_view(request, listing_slug, username):
     })
 
 
-# 7. Zgłaszanie nadużyć (Flagowanie konwersacji) i Panel Moderatora
+# 7. Zgłaszanie nadużyć (Flagowanie konwersacji z analizą Go AI) i Panel Moderatora
 @login_required
 def report_conversation(request, listing_slug, username):
     listing = get_object_or_404(Listing, slug=listing_slug)
@@ -529,24 +549,19 @@ def report_conversation(request, listing_slug, username):
             messages.error(request, "Podaj powód zgłoszenia.")
             return redirect('chat_thread', listing_slug=listing.slug, username=reported_user.username)
 
-        # Wstępna analiza wszystkich wiadomości zgłoszonego użytkownika w tym wątku
         msgs = PrivateMessage.objects.filter(
             listing=listing, sender=reported_user, recipient=request.user
         )
-        risk_score = 15
-        notes = []
-        for m in msgs:
-            is_clean, flag = analyze_text_content(m.content or "")
-            if not is_clean:
-                risk_score = max(risk_score, 85)
-                notes.append(flag)
-            if m.image:
-                risk_score = max(risk_score, 40)
-                notes.append("Wątek zawiera załącznik graficzny do weryfikacji.")
+        combined_text = f"Powód zgłoszenia: {reason}\nWiadomości użytkownika:\n" + "\n".join(
+            [m.content for m in msgs if m.content]
+        )
+        first_img = next((m.image.url for m in msgs if m.image), "")
 
-        if any(word in reason.lower() for word in ['oszust', 'wyłudzenie', 'groźby', 'spam', 'link', 'blik']):
-            risk_score = max(risk_score, 75)
-            notes.append("Słowa kluczowe wysokiego ryzyka w opisie zgłoszenia.")
+        _, risk_score, ai_summary = analyze_content_with_ai(
+            text=combined_text,
+            image_url=first_img,
+            context="report"
+        )
 
         AbuseReport.objects.create(
             reporter=request.user,
@@ -554,9 +569,9 @@ def report_conversation(request, listing_slug, username):
             listing=listing,
             reason=reason,
             ai_risk_score=risk_score,
-            ai_summary="; ".join(set(notes)) if notes else "Brak oczywistych naruszeń słownikowych – wymaga oceny moderatora."
+            ai_summary=ai_summary
         )
-        messages.warning(request, "Konwersacja została zgłoszona i przekazana do moderacji.")
+        messages.warning(request, "Konwersacja została zgłoszona, przeanalizowana przez AI i przekazana do moderacji.")
         return redirect('chat_thread', listing_slug=listing.slug, username=reported_user.username)
 
     return redirect('inbox')
