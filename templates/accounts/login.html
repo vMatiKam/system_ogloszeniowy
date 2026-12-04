@@ -15,12 +15,16 @@
                         <input type="text" name="username" id="id_username" class="form-control" placeholder="Wpisz nazwę użytkownika" required autofocus>
                     </div>
 
-                    <div class="mb-3">
+                    <div class="mb-2">
                         <label for="id_password" class="form-label fw-bold">Hasło:</label>
                         <input type="password" name="password" id="id_password" class="form-control" placeholder="Wpisz hasło" required>
                     </div>
 
-                    <div class="d-grid gap-2 mt-4">
+                    <div class="text-end mb-3">
+                        <a href="{% url 'password_reset' %}" class="small text-decoration-none">Nie pamiętasz hasła?</a>
+                    </div>
+
+                    <div class="d-grid gap-2 mt-3">
                         <button type="submit" class="btn btn-primary btn-lg">Zaloguj się</button>
                     </div>
                 </form>

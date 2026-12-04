@@ -2,19 +2,167 @@
 
 {% block content %}
 <div class="row justify-content-center">
-    <div class="col-md-8">
-        <div class="card shadow-sm">
-            <div class="card-body">
-                <h3 class="card-title mb-4">Edycja profilu</h3>
-                <form method="POST" enctype="multipart/form-data">
-                    {% csrf_token %}
-                    <h5 class="text-secondary mb-3">Dane konta</h5>
-                    {{ u_form.as_p }}
+    <div class="col-lg-9">
+        <div class="card shadow-sm border-0 mb-4">
+            <div class="card-body p-4">
+                <div class="d-flex justify-content-between align-items-center mb-4">
+                    <div class="d-flex align-items-center">
+                        <!-- Inicjał użytkownika zamiast awatara -->
+                        <div class="rounded-circle bg-primary text-white d-flex align-items-center justify-content-center fw-bold fs-3 me-3"
+                             style="width: 64px; height: 64px;">
+                            {{ user.username|slice:":1"|upper }}
+                        </div>
+                        <div>
+                            <h3 class="mb-0 fw-bold">{{ user.username }}</h3>
+                            <span class="text-muted small">Konto aktywne od {{ user.date_joined|date:"d.m.Y" }}</span>
+                        </div>
+                    </div>
+
+                    {% if not edit_mode %}
+                        <a href="?edit=1" class="btn btn-outline-primary">
+                            ✏️ Edytuj profil
+                        </a>
+                    {% else %}
+                        <a href="{% url 'profile' %}" class="btn btn-outline-secondary">
+                            Anuluj edycję
+                        </a>
+                    {% endif %}
+                </div>
+
+                {% if not edit_mode %}
+                    <!-- TRYB TYLKO DO ODCZYTU -->
                     <hr>
-                    <h5 class="text-secondary mb-3">Dane kontaktowe i wizualne</h5>
-                    {{ p_form.as_p }}
-                    <button type="submit" class="btn btn-primary mt-3">Zapisz zmiany</button>
-                </form>
+                    <div class="row g-3 mt-1">
+                        <div class="col-md-6">
+                            <div class="p-3 bg-light rounded">
+                                <small class="text-muted d-block">Imię i nazwisko</small>
+                                <strong>
+                                    {% if user.first_name or user.last_name %}
+                                        {{ user.first_name }} {{ user.last_name }}
+                                    {% else %}
+                                        <span class="text-muted fw-normal">Nie podano</span>
+                                    {% endif %}
+                                </strong>
+                            </div>
+                        </div>
+                        <div class="col-md-6">
+                            <div class="p-3 bg-light rounded">
+                                <small class="text-muted d-block">Adres e-mail</small>
+                                <strong>{{ user.email }}</strong>
+                            </div>
+                        </div>
+                        <div class="col-md-6">
+                            <div class="p-3 bg-light rounded">
+                                <small class="text-muted d-block">Miejscowość</small>
+                                <strong>{{ user.profile.city|default:"Nie podano" }}</strong>
+                            </div>
+                        </div>
+                        <div class="col-md-6">
+                            <div class="p-3 bg-light rounded">
+                                <small class="text-muted d-block">Numer telefonu</small>
+                                <strong>{{ user.profile.phone_number|default:"Nie podano" }}</strong>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="mt-4">
+                        <h6 class="text-secondary fw-bold mb-2">Ustawienia prywatności i powiadomień</h6>
+                        <ul class="list-group list-group-flush">
+                            <li class="list-group-item px-0 d-flex justify-content-between align-items-center">
+                                <span>Widoczność numeru telefonu w ogłoszeniach</span>
+                                {% if user.profile.show_phone %}
+                                    <span class="badge bg-success">Włączona</span>
+                                {% else %}
+                                    <span class="badge bg-secondary">Ukryty</span>
+                                {% endif %}
+                            </li>
+                            <li class="list-group-item px-0 d-flex justify-content-between align-items-center">
+                                <span>Powiadomienia e-mail o nowych wiadomościach (offline)</span>
+                                {% if user.profile.email_notifications %}
+                                    <span class="badge bg-success">Włączone</span>
+                                {% else %}
+                                    <span class="badge bg-secondary">Wyłączone</span>
+                                {% endif %}
+                            </li>
+                        </ul>
+                    </div>
+
+                {% else %}
+                    <!-- TRYB EDYCJI -->
+                    <hr>
+                    <form method="POST">
+                        {% csrf_token %}
+                        <h5 class="text-secondary mb-3">Dane konta</h5>
+                        <div class="row">
+                            <div class="col-md-6 mb-3">
+                                <label class="form-label fw-semibold">{{ u_form.first_name.label }}</label>
+                                {{ u_form.first_name }}
+                            </div>
+                            <div class="col-md-6 mb-3">
+                                <label class="form-label fw-semibold">{{ u_form.last_name.label }}</label>
+                                {{ u_form.last_name }}
+                            </div>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label fw-semibold">{{ u_form.email.label }}</label>
+                            {{ u_form.email }}
+                        </div>
+
+                        <hr class="my-4">
+                        <h5 class="text-secondary mb-3">Dane kontaktowe i powiadomienia</h5>
+                        <div class="row">
+                            <div class="col-md-6 mb-3">
+                                <label class="form-label fw-semibold">{{ p_form.city.label }}</label>
+                                {{ p_form.city }}
+                            </div>
+                            <div class="col-md-6 mb-3">
+                                <label class="form-label fw-semibold">{{ p_form.phone_number.label }}</label>
+                                {{ p_form.phone_number }}
+                            </div>
+                        </div>
+
+                        <div class="form-check form-switch mb-2">
+                            {{ p_form.show_phone }}
+                            <label class="form-check-label" for="{{ p_form.show_phone.id_for_label }}">
+                                {{ p_form.show_phone.label }}
+                            </label>
+                        </div>
+
+                        <div class="form-check form-switch mb-4">
+                            {{ p_form.email_notifications }}
+                            <label class="form-check-label" for="{{ p_form.email_notifications.id_for_label }}">
+                                {{ p_form.email_notifications.label }}
+                            </label>
+                        </div>
+
+                        <div class="d-flex gap-2">
+                            <button type="submit" class="btn btn-primary px-4">Zapisz zmiany</button>
+                            <a href="{% url 'profile' %}" class="btn btn-light">Anuluj</a>
+                        </div>
+                    </form>
+                {% endif %}
+            </div>
+        </div>
+
+        <!-- SEKCJA: 10 OSTATNIO PRZEGLĄDANYCH OGŁOSZEŃ -->
+        <div class="card shadow-sm border-0">
+            <div class="card-body p-4">
+                <h5 class="card-title fw-bold mb-3">🕒 Ostatnio przeglądane ogłoszenia</h5>
+                {% if recently_viewed %}
+                    <div class="list-group list-group-flush">
+                        {% for item in recently_viewed %}
+                            <a href="{% url 'listing_detail' item.pk %}" class="list-group-item list-group-item-action d-flex justify-content-between align-items-center px-0">
+                                <div>
+                                    <span class="fw-semibold">{{ item.title }}</span>
+                                    <small class="text-muted d-block">{{ item.city }}</small>
+                                </div>
+                                <span class="badge bg-primary rounded-pill fs-6">{{ item.price }} zł</span>
+                            </a>
+                        {% endfor %}
+                    </div>
+                {% else %}
+                    <p class="text-muted mb-0">Nie przeglądałeś jeszcze żadnych ogłoszeń w tej sesji.</p>
+                {% endif %}
             </div>
         </div>
     </div>

@@ -3,15 +3,16 @@ from django.contrib.auth.models import User
 from django.contrib.auth.forms import UserCreationForm
 from .models import UserProfile
 
+
 class RegisterForm(UserCreationForm):
     username = forms.CharField(
         max_length=20,
         label="Nazwa użytkownika",
-        help_text="",  # Pusty napis — usuwa całkowicie tekst pomocniczy
+        help_text="",
         widget=forms.TextInput(attrs={'class': 'form-control', 'maxlength': '20'})
     )
     email = forms.EmailField(
-        required=True, 
+        required=True,
         label="Adres e-mail",
         widget=forms.EmailInput(attrs={'class': 'form-control', 'placeholder': 'np. jan@example.com'})
     )
@@ -33,9 +34,10 @@ class RegisterForm(UserCreationForm):
             self.fields['password2'].help_text = "Wpisz dokładnie to samo hasło co powyżej w celu weryfikacji."
             self.fields['password2'].widget.attrs.update({'class': 'form-control'})
 
+
 class UserUpdateForm(forms.ModelForm):
     email = forms.EmailField(
-        required=True, 
+        required=True,
         label="Adres e-mail",
         widget=forms.EmailInput(attrs={'class': 'form-control'})
     )
@@ -56,16 +58,16 @@ class UserUpdateForm(forms.ModelForm):
 class ProfileUpdateForm(forms.ModelForm):
     class Meta:
         model = UserProfile
-        fields = ['phone_number', 'city', 'avatar', 'show_phone']
+        fields = ['phone_number', 'city', 'show_phone', 'email_notifications']
         labels = {
             'phone_number': 'Numer telefonu',
             'city': 'Miejscowość / Miasto',
-            'avatar': 'Zdjęcie profilowe (Avatar)',
-            'show_phone': 'Pokaż numer telefonu w ogłoszeniach',
+            'show_phone': 'Pokazuj numer telefonu w ogłoszeniach',
+            'email_notifications': 'Otrzymuj powiadomienia e-mail o nowych wiadomościach (gdy jesteś offline)',
         }
         widgets = {
-            'phone_number': forms.TextInput(attrs={'class': 'form-control'}),
-            'city': forms.TextInput(attrs={'class': 'form-control'}),
-            'avatar': forms.FileInput(attrs={'class': 'form-control'}),
+            'phone_number': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'np. 500 600 700'}),
+            'city': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'np. Bydgoszcz'}),
             'show_phone': forms.CheckboxInput(attrs={'class': 'form-check-input'}),
+            'email_notifications': forms.CheckboxInput(attrs={'class': 'form-check-input'}),
         }
