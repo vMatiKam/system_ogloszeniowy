@@ -30,14 +30,28 @@ def listing_list(request):
     categories = Category.objects.filter(parent=None).prefetch_related('children')
     locations = Location.objects.all()
 
+    clear_filters = request.GET.get('clear') == '1'
     query = request.GET.get('q', '').strip()
     category_slug = request.GET.get('category', '')
     condition = request.GET.get('condition', '')
     price_min = request.GET.get('price_min', '')
     price_max = request.GET.get('price_max', '')
-    location_id = request.GET.get('location_id', '')
-    radius_str = request.GET.get('radius', '0')
     sort_by = request.GET.get('sort', '-created_at')
+
+    # Domyślnie pobieramy miejscowość z profilu użytkownika, jeśli nie wybrał innej i nie kliknął "Wyczyść filtry"
+    user_profile_location_id = None
+    if request.user.is_authenticated and hasattr(request.user, 'profile') and request.user.profile.location_id:
+        user_profile_location_id = request.user.profile.location_id
+
+    if 'location_id' in request.GET:
+        location_id = request.GET.get('location_id', '')
+        radius_str = request.GET.get('radius', '0')
+    elif not clear_filters and user_profile_location_id:
+        location_id = str(user_profile_location_id)
+        radius_str = '15'
+    else:
+        location_id = ''
+        radius_str = '0'
 
     # Konfigurowalna liczba ogłoszeń na stronę (10, 20, 50)
     try:
@@ -55,7 +69,6 @@ def listing_list(request):
     selected_category = None
     if category_slug:
         selected_category = get_object_or_404(Category, slug=category_slug)
-        # Uwzględnij także ogłoszenia z podkategorii
         subcat_ids = list(selected_category.children.values_list('id', flat=True))
         listings_qs = listings_qs.filter(category_id__in=[selected_category.id] + subcat_ids)
 
@@ -112,11 +125,8 @@ def listing_list(request):
     filter_querystring = query_params.urlencode()
 
     user_favorite_ids = []
-    user_profile_location_id = None
     if request.user.is_authenticated:
         user_favorite_ids = list(Favorite.objects.filter(user=request.user).values_list('listing_id', flat=True))
-        if hasattr(request.user, 'profile') and request.user.profile.location_id:
-            user_profile_location_id = request.user.profile.location_id
 
     context = {
         'page_obj': page_obj,
@@ -135,7 +145,6 @@ def listing_list(request):
         'price_max': price_max,
         'sort_by': sort_by,
         'user_favorite_ids': user_favorite_ids,
-        'user_profile_location_id': user_profile_location_id,
     }
     return render(request, 'listings/listing_list.html', context)
 

@@ -13,15 +13,7 @@
 
             <!-- Ujednolicona geolokalizacja + promień km -->
             <div class="mb-2">
-                <div class="d-flex justify-content-between align-items-center mb-1">
-                    <label class="form-label small fw-bold mb-0">Miejscowość</label>
-                    {% if user_profile_location_id %}
-                        <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none"
-                                onclick="document.getElementById('locationSelect').value='{{ user_profile_location_id }}';">
-                            📍 Z profilu
-                        </button>
-                    {% endif %}
-                </div>
+                <label class="form-label small fw-bold">moja lokalizacja</label>
                 <select name="location_id" id="locationSelect" class="form-select form-select-sm">
                     <option value="">Cała Polska</option>
                     {% for loc in locations %}
@@ -78,7 +70,7 @@
             {% endif %}
 
             <button type="submit" class="btn btn-primary btn-sm w-100">Filtruj</button>
-            <a href="{% url 'listing_list' %}" class="btn btn-outline-secondary btn-sm w-100 mt-2">Wyczyść filtry</a>
+            <a href="{% url 'listing_list' %}?clear=1" class="btn btn-outline-secondary btn-sm w-100 mt-2">Wyczyść filtry</a>
         </form>
 
         <!-- Drzewo kategorii z podkategoriami -->
@@ -110,7 +102,7 @@
                     <small class="text-muted fs-6">({{ page_obj.paginator.count }})</small>
                 </h2>
                 {% if selected_location %}
-                    <small class="text-primary">📍 W promieniu {{ radius_km }} km od: <strong>{{ selected_location.name }}</strong></small>
+                    <small class="text-primary">W promieniu {{ radius_km }} km od: <strong>{{ selected_location.name }}</strong></small>
                 {% endif %}
             </div>
 
