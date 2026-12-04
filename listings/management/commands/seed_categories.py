@@ -47,8 +47,6 @@ CATEGORIES_TREE = [
         "children": [
             {"name": "Mieszkania na sprzedaż", "custom_fields": ["Powierzchnia (m²)", "Liczba pokoi", "Piętro", "Rynek"]},
             {"name": "Mieszkania na wynajem", "custom_fields": ["Powierzchnia (m²)", "Liczba pokoi", "Czynsz dodatkowy (zł)", "Kaucja (zł)"]},
-            {"name": "Domy", "custom_fields": ["Powierzchnia domu (m²)", "Powierzchnia działki (m²)", "Liczba pokoi"]},
-            {"name": "Pokoje i stancje", "custom_fields": ["Typ pokoju", "Dostępne od"]},
             {"name": "Garaże i miejsca postojowe", "custom_fields": ["Typ", "Powierzchnia (m²)"]},
         ],
     },
@@ -86,18 +84,8 @@ CATEGORIES_TREE = [
         ],
     },
     {
-        "name": "Dla Dzieci",
-        "order": 7,
-        "custom_fields": ["Wiek dziecka", "Marka"],
-        "children": [
-            {"name": "Wózki i foteliki", "custom_fields": ["Marka", "Model", "Przedział wagowy"]},
-            {"name": "Zabawki", "custom_fields": ["Wiek dziecka", "Marka"]},
-            {"name": "Ubranka dziecięce", "custom_fields": ["Rozmiar (cm)", "Płeć"]},
-        ],
-    },
-    {
         "name": "Usługi i Korepetycje",
-        "order": 8,
+        "order": 7,
         "custom_fields": ["Forma realizacji (stacjonarnie/online)", "Doświadczenie"],
         "children": [
             {"name": "Korepetycje i szkolenia", "custom_fields": ["Przedmiot", "Poziom nauczania", "Tryb (online/stacjonarnie)"]},
@@ -107,7 +95,7 @@ CATEGORIES_TREE = [
     },
     {
         "name": "Oddam za darmo",
-        "order": 9,
+        "order": 8,
         "custom_fields": ["Sposób odbioru"],
         "children": [
             {"name": "Meble i wyposażenie za darmo", "custom_fields": ["Wymiary", "Piętro / Winda"]},
@@ -116,11 +104,23 @@ CATEGORIES_TREE = [
     },
 ]
 
+SLUGS_TO_REMOVE = [
+    "dla-dzieci",
+    "dla-dzieci-wozki-i-foteliki",
+    "dla-dzieci-zabawki",
+    "dla-dzieci-ubranka-dzieciece",
+    "nieruchomosci-domy",
+    "nieruchomosci-pokoje-i-stancje",
+]
+
 
 class Command(BaseCommand):
     help = "Zasila i aktualizuje drzewo kategorii oraz podkategorii"
 
     def handle(self, *args, **kwargs):
+        # Usunięcie wycofanych kategorii i podkategorii z bazy
+        deleted_count, _ = Category.objects.filter(slug__in=SLUGS_TO_REMOVE).delete()
+
         created_count = 0
         for cat_data in CATEGORIES_TREE:
             parent_slug = slugify(cat_data["name"])[:50].rstrip("-")
@@ -151,4 +151,8 @@ class Command(BaseCommand):
                 if sub_created:
                     created_count += 1
 
-        self.stdout.write(self.style.SUCCESS(f"Gotowe! Utworzono {created_count} nowych kategorii/podkategorii oraz zaktualizowano kolejność."))
+        self.stdout.write(
+            self.style.SUCCESS(
+                f"Gotowe! Usunięto {deleted_count} zbędnych pozycji, utworzono {created_count} nowych i zaktualizowano drzewo kategorii."
+            )
+        )
