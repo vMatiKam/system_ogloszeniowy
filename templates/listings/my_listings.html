@@ -3,10 +3,24 @@
 {% block content %}
 <div class="row">
     <div class="col-md-12">
-        <div class="d-flex justify-content-between align-items-center mb-4">
+        <div class="d-flex justify-content-between align-items-center mb-3">
             <h2>Moje Ogłoszenia</h2>
             <a href="{% url 'listing_create' %}" class="btn btn-success">+ Dodaj nowe ogłoszenie</a>
         </div>
+
+        <!-- Zakładki Aktywne / Archiwum -->
+        <ul class="nav nav-tabs mb-3">
+            <li class="nav-item">
+                <a class="nav-link {% if tab != 'archived' %}active fw-bold{% endif %}" href="?tab=active">
+                    Aktywne i zakończone ({{ active_count }})
+                </a>
+            </li>
+            <li class="nav-item">
+                <a class="nav-link {% if tab == 'archived' %}active fw-bold{% endif %}" href="?tab=archived">
+                    📦 Archiwum ({{ archived_count }})
+                </a>
+            </li>
+        </ul>
 
         <div class="table-responsive shadow-sm rounded">
             <table class="table table-hover align-middle bg-white mb-0">
@@ -25,8 +39,8 @@
                     {% for listing in listings %}
                         <tr>
                             <td>
-                                {% if listing.image %}
-                                    <img src="{{ listing.image.url }}" style="width: 60px; height: 45px; object-fit: cover;" class="rounded">
+                                {% if listing.main_image %}
+                                    <img src="{{ listing.main_image.url }}" style="width: 60px; height: 45px; object-fit: cover;" class="rounded">
                                 {% else %}
                                     <span class="badge bg-secondary">Brak</span>
                                 {% endif %}
@@ -38,15 +52,22 @@
                             <td>
                                 {% if listing.status == 'active' %}
                                     <span class="badge bg-success">Aktywne</span>
+                                {% elif listing.status == 'archived' %}
+                                    <span class="badge bg-dark">Zarchiwizowane</span>
                                 {% else %}
                                     <span class="badge bg-secondary">Sprzedane / Zakończone</span>
                                 {% endif %}
                             </td>
                             <td>{{ listing.views_count }}</td>
                             <td>{{ listing.created_at|date:"d.m.Y" }}</td>
-                            <td>
-                                <a href="{% url 'toggle_status' slug=listing.slug %}" class="btn btn-outline-warning btn-sm">
-                                    {% if listing.status == 'active' %}Oznacz jako sprzedane{% else %}Aktywuj{% endif %}
+                            <td class="text-nowrap">
+                                {% if listing.status != 'archived' %}
+                                    <a href="{% url 'toggle_status' slug=listing.slug %}" class="btn btn-outline-warning btn-sm">
+                                        {% if listing.status == 'active' %}Oznacz jako sprzedane{% else %}Aktywuj{% endif %}
+                                    </a>
+                                {% endif %}
+                                <a href="{% url 'toggle_archive' slug=listing.slug %}" class="btn btn-outline-secondary btn-sm">
+                                    {% if listing.status != 'archived' %}📦 Archiwizuj{% else %}♻️ Przywróć{% endif %}
                                 </a>
                                 <a href="{% url 'listing_edit' slug=listing.slug %}" class="btn btn-outline-primary btn-sm">Edytuj</a>
                                 <a href="{% url 'listing_delete' slug=listing.slug %}" class="btn btn-outline-danger btn-sm">Usuń</a>
@@ -54,7 +75,7 @@
                         </tr>
                     {% empty %}
                         <tr>
-                            <td colspan="7" class="text-center py-4">Nie dodałeś jeszcze żadnych ogłoszeń.</td>
+                            <td colspan="7" class="text-center py-4">Brak ogłoszeń w tej zakładce.</td>
                         </tr>
                     {% endfor %}
                 </tbody>

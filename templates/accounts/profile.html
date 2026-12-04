@@ -54,7 +54,7 @@
                         <div class="col-md-6">
                             <div class="p-3 bg-light rounded">
                                 <small class="text-muted d-block">Miejscowość</small>
-                                <strong>{{ user.profile.city|default:"Nie podano" }}</strong>
+                                <strong>{{ user.profile.location|default:user.profile.city|default:"Nie podano" }}</strong>
                             </div>
                         </div>
                         <div class="col-md-6">
@@ -112,8 +112,8 @@
                         <h5 class="text-secondary mb-3">Dane kontaktowe i powiadomienia</h5>
                         <div class="row">
                             <div class="col-md-6 mb-3">
-                                <label class="form-label fw-semibold">{{ p_form.city.label }}</label>
-                                {{ p_form.city }}
+                                <label class="form-label fw-semibold">{{ p_form.location.label }}</label>
+                                {{ p_form.location }}
                             </div>
                             <div class="col-md-6 mb-3">
                                 <label class="form-label fw-semibold">{{ p_form.phone_number.label }}</label>

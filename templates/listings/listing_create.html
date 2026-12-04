@@ -9,10 +9,50 @@
                 <form method="POST" enctype="multipart/form-data">
                     {% csrf_token %}
                     {{ form.as_p }}
+
+                    <!-- Wiele zdjęć -->
+                    <div class="mb-3">
+                        <label class="form-label fw-bold">Zdjęcia ogłoszenia (możesz wybrać kilka plików naraz)</label>
+                        <input type="file" name="images" multiple accept="image/*" class="form-control">
+                        <small class="text-muted">Pierwsze wybrane zdjęcie stanie się zdjęciem głównym.</small>
+                    </div>
+
+                    <!-- Dodatkowe parametry kategorii (JSONField) -->
+                    <div class="mb-3 p-3 bg-light rounded border">
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <label class="form-label fw-bold mb-0">Dodatkowe parametry (opcjonalnie)</label>
+                            <button type="button" class="btn btn-outline-secondary btn-sm" onclick="addParamRow()">+ Dodaj parametr</button>
+                        </div>
+                        <small class="text-muted d-block mb-2">Np. Rok produkcji: 2021, Kolor: Czarny, Rozmiar: L</small>
+                        <div id="paramsContainer">
+                            <div class="row g-2 mb-2">
+                                <div class="col-5">
+                                    <input type="text" name="param_key" class="form-control form-control-sm" placeholder="Nazwa (np. Kolor)">
+                                </div>
+                                <div class="col-7">
+                                    <input type="text" name="param_val" class="form-control form-control-sm" placeholder="Wartość (np. Niebieski)">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
                     <button type="submit" class="btn btn-success w-100 mt-3">Publikuj ogłoszenie</button>
                 </form>
             </div>
         </div>
     </div>
 </div>
+
+<script>
+function addParamRow() {
+    const container = document.getElementById('paramsContainer');
+    const row = document.createElement('div');
+    row.className = 'row g-2 mb-2';
+    row.innerHTML = `
+        <div class="col-5"><input type="text" name="param_key" class="form-control form-control-sm" placeholder="Nazwa parametru"></div>
+        <div class="col-7"><input type="text" name="param_val" class="form-control form-control-sm" placeholder="Wartość"></div>
+    `;
+    container.appendChild(row);
+}
+</script>
 {% endblock %}

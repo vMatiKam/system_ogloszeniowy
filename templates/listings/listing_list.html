@@ -2,19 +2,46 @@
 
 {% block content %}
 <div class="row">
-    <!-- Panel boczny z filtrurowaniem i kategoriami -->
+    <!-- Panel boczny z filtrowaniem, geolokalizacją i drzewem kategorii -->
     <div class="col-md-3 mb-4">
-        <!-- Pasek wyszukiwania -->
-        <form method="GET" class="card card-body shadow-sm mb-3">
+        <form method="GET" id="filterForm" class="card card-body shadow-sm mb-3">
             <h5 class="card-title mb-3">🔍 Szukaj i Filtruj</h5>
-            
+
             <div class="mb-3">
                 <input type="text" name="q" value="{{ query }}" class="form-control" placeholder="Szukaj ogłoszenia...">
             </div>
 
+            <!-- Ujednolicona geolokalizacja + promień km -->
+            <div class="mb-2">
+                <div class="d-flex justify-content-between align-items-center mb-1">
+                    <label class="form-label small fw-bold mb-0">Miejscowość</label>
+                    {% if user_profile_location_id %}
+                        <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none"
+                                onclick="document.getElementById('locationSelect').value='{{ user_profile_location_id }}';">
+                            📍 Z profilu
+                        </button>
+                    {% endif %}
+                </div>
+                <select name="location_id" id="locationSelect" class="form-select form-select-sm">
+                    <option value="">Cała Polska</option>
+                    {% for loc in locations %}
+                        <option value="{{ loc.id }}" {% if location_id == loc.id|stringformat:"s" %}selected{% endif %}>
+                            {{ loc.name }} ({{ loc.voivodeship }})
+                        </option>
+                    {% endfor %}
+                </select>
+            </div>
+
             <div class="mb-3">
-                <label class="form-label small fw-bold">Miejscowość</label>
-                <input type="text" name="location" value="{{ location }}" class="form-control form-control-sm" placeholder="np. Warszawa">
+                <label class="form-label small fw-bold">Promień odległości</label>
+                <select name="radius" class="form-select form-select-sm">
+                    <option value="0" {% if radius_km == 0 %}selected{% endif %}>+ 0 km (tylko miasto)</option>
+                    <option value="5" {% if radius_km == 5 %}selected{% endif %}>+ 5 km</option>
+                    <option value="15" {% if radius_km == 15 %}selected{% endif %}>+ 15 km</option>
+                    <option value="30" {% if radius_km == 30 %}selected{% endif %}>+ 30 km</option>
+                    <option value="50" {% if radius_km == 50 %}selected{% endif %}>+ 50 km</option>
+                    <option value="100" {% if radius_km == 100 %}selected{% endif %}>+ 100 km</option>
+                </select>
             </div>
 
             <div class="mb-3">
@@ -45,6 +72,7 @@
                 </select>
             </div>
 
+            <input type="hidden" name="per_page" value="{{ per_page }}">
             {% if selected_category %}
                 <input type="hidden" name="category" value="{{ selected_category.slug }}">
             {% endif %}
@@ -53,47 +81,95 @@
             <a href="{% url 'listing_list' %}" class="btn btn-outline-secondary btn-sm w-100 mt-2">Wyczyść filtry</a>
         </form>
 
-        <!-- Liste kategorii -->
+        <!-- Drzewo kategorii z podkategoriami -->
         <div class="list-group shadow-sm">
             <a href="{% url 'listing_list' %}" class="list-group-item list-group-item-action {% if not selected_category %}active{% endif %}">
                 Wszystkie kategorie
             </a>
             {% for cat in categories %}
-                <a href="{% url 'listing_list' %}?category={{ cat.slug }}" class="list-group-item list-group-item-action {% if selected_category.slug == cat.slug %}active{% endif %}">
+                <a href="{% url 'listing_list' %}?category={{ cat.slug }}&per_page={{ per_page }}"
+                   class="list-group-item list-group-item-action fw-semibold {% if selected_category.slug == cat.slug %}active{% endif %}">
                     {{ cat.name }}
                 </a>
+                {% for subcat in cat.children.all %}
+                    <a href="{% url 'listing_list' %}?category={{ subcat.slug }}&per_page={{ per_page }}"
+                       class="list-group-item list-group-item-action ps-4 small {% if selected_category.slug == subcat.slug %}active{% endif %}">
+                        ↳ {{ subcat.name }}
+                    </a>
+                {% endfor %}
             {% endfor %}
         </div>
     </div>
 
     <!-- Siatka ogłoszeń -->
     <div class="col-md-9">
-        <div class="d-flex justify-content-between align-items-center mb-3">
-            <h2>{% if selected_category %}{{ selected_category.name }}{% else %}Ogłoszenia{% endif %}</h2>
-            {% if user.is_authenticated %}
-                <a href="{% url 'listing_create' %}" class="btn btn-success">+ Dodaj ogłoszenie</a>
-            {% endif %}
+        <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+            <div>
+                <h2 class="mb-0">
+                    {% if selected_category %}{{ selected_category.name }}{% else %}Ogłoszenia{% endif %}
+                    <small class="text-muted fs-6">({{ page_obj.paginator.count }})</small>
+                </h2>
+                {% if selected_location %}
+                    <small class="text-primary">📍 W promieniu {{ radius_km }} km od: <strong>{{ selected_location.name }}</strong></small>
+                {% endif %}
+            </div>
+
+            <div class="d-flex align-items-center gap-2">
+                <!-- Konfigurowalna liczba elementów na stronę -->
+                <form method="GET" class="d-flex align-items-center gap-1">
+                    {% if query %}<input type="hidden" name="q" value="{{ query }}">{% endif %}
+                    {% if selected_category %}<input type="hidden" name="category" value="{{ selected_category.slug }}">{% endif %}
+                    {% if location_id %}<input type="hidden" name="location_id" value="{{ location_id }}">{% endif %}
+                    {% if radius_km %}<input type="hidden" name="radius" value="{{ radius_km }}">{% endif %}
+                    {% if condition %}<input type="hidden" name="condition" value="{{ condition }}">{% endif %}
+                    {% if price_min %}<input type="hidden" name="price_min" value="{{ price_min }}">{% endif %}
+                    {% if price_max %}<input type="hidden" name="price_max" value="{{ price_max }}">{% endif %}
+                    {% if sort_by %}<input type="hidden" name="sort" value="{{ sort_by }}">{% endif %}
+
+                    <label class="small text-muted text-nowrap">Na stronę:</label>
+                    <select name="per_page" class="form-select form-select-sm" onchange="this.form.submit()">
+                        <option value="10" {% if per_page == 10 %}selected{% endif %}>10</option>
+                        <option value="20" {% if per_page == 20 %}selected{% endif %}>20</option>
+                        <option value="50" {% if per_page == 50 %}selected{% endif %}>50</option>
+                    </select>
+                </form>
+
+                {% if user.is_authenticated %}
+                    <a href="{% url 'listing_create' %}" class="btn btn-success btn-sm text-nowrap">+ Dodaj ogłoszenie</a>
+                {% endif %}
+            </div>
         </div>
 
         <div class="row">
             {% for listing in listings %}
                 <div class="col-md-4 mb-4">
                     <div class="card h-100 shadow-sm position-relative">
-                        <!-- Przycisk ulubionych -->
                         {% if user.is_authenticated %}
                             <a href="{% url 'toggle_favorite' slug=listing.slug %}" class="btn btn-light btn-sm position-absolute top-0 end-0 m-2 shadow-sm rounded-circle" title="Dodaj/usuń z ulubionych">
                                 {% if listing.id in user_favorite_ids %}❤️{% else %}🤍{% endif %}
                             </a>
                         {% endif %}
 
-                        {% if listing.image %}
-                            <img src="{{ listing.image.url }}" class="card-img-top bg-light" alt="{{ listing.title }}" style="height: 220px; object-fit: contain; padding: 5px;">
-                        {% else %}
-                            <div class="bg-secondary text-white text-center py-5" style="height: 180px;">Brak zdjęcia</div>
+                        {% if listing.images.count > 1 %}
+                            <span class="badge bg-dark bg-opacity-75 position-absolute top-0 start-0 m-2">📷 {{ listing.images.count }}</span>
                         {% endif %}
+
+                        {% if listing.main_image %}
+                            <img src="{{ listing.main_image.url }}" loading="lazy" class="card-img-top bg-light" alt="{{ listing.title }}" style="height: 220px; object-fit: contain; padding: 5px;">
+                        {% else %}
+                            <div class="bg-secondary text-white text-center d-flex align-items-center justify-content-center" style="height: 220px;">Brak zdjęcia</div>
+                        {% endif %}
+
                         <div class="card-body d-flex flex-column">
                             <h5 class="card-title">{{ listing.title }}</h5>
-                            <p class="card-text text-muted mb-1"><small>📍 {{ listing.location }}</small></p>
+                            <p class="card-text text-muted mb-1">
+                                <small>
+                                    📍 {{ listing.location }}
+                                    {% if listing.distance_km is not None %}
+                                        <span class="badge bg-light text-dark border">+{{ listing.distance_km }} km</span>
+                                    {% endif %}
+                                </small>
+                            </p>
                             <h6 class="text-primary fw-bold mt-auto">{{ listing.display_price }}</h6>
                             <a href="{% url 'listing_detail' slug=listing.slug %}" class="btn btn-outline-primary btn-sm mt-2">Zobacz szczegóły</a>
                         </div>
@@ -105,6 +181,35 @@
                 </div>
             {% endfor %}
         </div>
+
+        <!-- Paginacja z zachowaniem filtrów w URL -->
+        {% if page_obj.has_other_pages %}
+            <nav aria-label="Nawigacja stron" class="mt-4">
+                <ul class="pagination justify-content-center">
+                    {% if page_obj.has_previous %}
+                        <li class="page-item">
+                            <a class="page-link" href="?{% if filter_querystring %}{{ filter_querystring }}&{% endif %}page={{ page_obj.previous_page_number }}">« Poprzednia</a>
+                        </li>
+                    {% endif %}
+
+                    {% for num in page_obj.paginator.page_range %}
+                        {% if page_obj.number == num %}
+                            <li class="page-item active"><span class="page-link">{{ num }}</span></li>
+                        {% elif num > page_obj.number|add:'-3' and num < page_obj.number|add:'3' %}
+                            <li class="page-item">
+                                <a class="page-link" href="?{% if filter_querystring %}{{ filter_querystring }}&{% endif %}page={{ num }}">{{ num }}</a>
+                            </li>
+                        {% endif %}
+                    {% endfor %}
+
+                    {% if page_obj.has_next %}
+                        <li class="page-item">
+                            <a class="page-link" href="?{% if filter_querystring %}{{ filter_querystring }}&{% endif %}page={{ page_obj.next_page_number }}">Następna »</a>
+                        </li>
+                    {% endif %}
+                </ul>
+            </nav>
+        {% endif %}
     </div>
 </div>
 {% endblock %}

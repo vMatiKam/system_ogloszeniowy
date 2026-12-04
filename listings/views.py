@@ -1,82 +1,156 @@
+import math
 from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib.auth.decorators import login_required
 from django.contrib import messages
 from django.db.models import Q
 from django.contrib.auth.models import User
-from .models import Listing, Category, PrivateMessage, ListingComment, Favorite
+from django.core.paginator import Paginator
+from django.utils import timezone
+from django.core.mail import send_mail
+from django.conf import settings
+
+from .models import Listing, ListingImage, Category, PrivateMessage, ListingComment, Favorite, Location, AbuseReport
 from .forms import ListingForm, MessageForm, ListingCommentForm
 from .moderation import analyze_text_content
 
 
-# 1. Wyszukiwarka, filtrowanie i sortowanie na stronie głównej
-def listing_list(request):
-    listings = Listing.objects.filter(status='active')
-    categories = Category.objects.filter(parent=None)
+def haversine_km(lat1, lon1, lat2, lon2):
+    """Oblicza odległość w kilometrach między dwoma punktami GPS."""
+    R = 6371.0
+    phi1, phi2 = math.radians(lat1), math.radians(lat2)
+    dphi = math.radians(lat2 - lat1)
+    dlambda = math.radians(lon2 - lon1)
+    a = math.sin(dphi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(dlambda / 2) ** 2
+    return 2 * R * math.atan2(math.sqrt(a), math.sqrt(1 - a))
 
-    # Parametry wyszukiwania i filtrowania z GET
+
+# 1. Wyszukiwarka, filtrowanie (w tym dystans km) i konfigurowalna paginacja
+def listing_list(request):
+    listings_qs = Listing.objects.filter(status='active').select_related('category', 'location_ref', 'owner').prefetch_related('images')
+    categories = Category.objects.filter(parent=None).prefetch_related('children')
+    locations = Location.objects.all()
+
     query = request.GET.get('q', '').strip()
     category_slug = request.GET.get('category', '')
     condition = request.GET.get('condition', '')
     price_min = request.GET.get('price_min', '')
     price_max = request.GET.get('price_max', '')
-    location = request.GET.get('location', '').strip()
+    location_id = request.GET.get('location_id', '')
+    radius_str = request.GET.get('radius', '0')
     sort_by = request.GET.get('sort', '-created_at')
+
+    # Konfigurowalna liczba ogłoszeń na stronę (10, 20, 50)
+    try:
+        per_page = int(request.GET.get('per_page', 10))
+        if per_page not in [10, 20, 50]:
+            per_page = 10
+    except ValueError:
+        per_page = 10
+
+    try:
+        radius_km = int(radius_str)
+    except ValueError:
+        radius_km = 0
 
     selected_category = None
     if category_slug:
         selected_category = get_object_or_404(Category, slug=category_slug)
-        listings = listings.filter(category=selected_category)
+        # Uwzględnij także ogłoszenia z podkategorii
+        subcat_ids = list(selected_category.children.values_list('id', flat=True))
+        listings_qs = listings_qs.filter(category_id__in=[selected_category.id] + subcat_ids)
 
     if query:
-        listings = listings.filter(Q(title__icontains=query) | Q(description__icontains=query))
+        listings_qs = listings_qs.filter(Q(title__icontains=query) | Q(description__icontains=query))
 
     if condition:
-        listings = listings.filter(condition=condition)
+        listings_qs = listings_qs.filter(condition=condition)
 
     if price_min:
         try:
-            listings = listings.filter(price__gte=float(price_min))
+            listings_qs = listings_qs.filter(price__gte=float(price_min))
         except ValueError:
             pass
 
     if price_max:
         try:
-            listings = listings.filter(price__lte=float(price_max))
+            listings_qs = listings_qs.filter(price__lte=float(price_max))
         except ValueError:
             pass
 
-    if location:
-        listings = listings.filter(location__icontains=location)
-
-    # Sortowanie
     allowed_sorts = ['created_at', '-created_at', 'price', '-price']
     if sort_by in allowed_sorts:
-        listings = listings.order_by(sort_by)
+        listings_qs = listings_qs.order_by(sort_by)
 
-    # Lista ID ulubionych ogłoszeń dla zalogowanego użytkownika
+    # Filtrowanie po lokalizacji i promieniu odległości
+    selected_location = None
+    if location_id:
+        selected_location = Location.objects.filter(id=location_id).first()
+
+    listings_list = list(listings_qs)
+    if selected_location:
+        filtered_by_distance = []
+        for item in listings_list:
+            if item.latitude is not None and item.longitude is not None:
+                dist = haversine_km(selected_location.latitude, selected_location.longitude, item.latitude, item.longitude)
+                if dist <= radius_km or (radius_km == 0 and item.location_ref_id == selected_location.id):
+                    item.distance_km = round(dist, 1)
+                    filtered_by_distance.append(item)
+            elif item.location.lower() == selected_location.name.lower():
+                item.distance_km = 0.0
+                filtered_by_distance.append(item)
+        listings_list = filtered_by_distance
+
+    # Paginacja
+    paginator = Paginator(listings_list, per_page)
+    page_number = request.GET.get('page')
+    page_obj = paginator.get_page(page_number)
+
+    # Zachowanie wszystkich parametrów URL oprócz 'page'
+    query_params = request.GET.copy()
+    if 'page' in query_params:
+        del query_params['page']
+    filter_querystring = query_params.urlencode()
+
     user_favorite_ids = []
+    user_profile_location_id = None
     if request.user.is_authenticated:
-        user_favorite_ids = Favorite.objects.filter(user=request.user).values_list('listing_id', flat=True)
+        user_favorite_ids = list(Favorite.objects.filter(user=request.user).values_list('listing_id', flat=True))
+        if hasattr(request.user, 'profile') and request.user.profile.location_id:
+            user_profile_location_id = request.user.profile.location_id
 
     context = {
-        'listings': listings,
+        'page_obj': page_obj,
+        'listings': page_obj,
         'categories': categories,
+        'locations': locations,
         'selected_category': selected_category,
+        'selected_location': selected_location,
+        'location_id': str(location_id),
+        'radius_km': radius_km,
+        'per_page': per_page,
+        'filter_querystring': filter_querystring,
         'query': query,
         'condition': condition,
         'price_min': price_min,
         'price_max': price_max,
-        'location': location,
         'sort_by': sort_by,
         'user_favorite_ids': user_favorite_ids,
+        'user_profile_location_id': user_profile_location_id,
     }
     return render(request, 'listings/listing_list.html', context)
 
 
-# Details z obsługą spersonalizowanych akcji
+# 2. Szczegóły ogłoszenia + zapis w historii przeglądania (10 ostatnich)
 def listing_detail(request, slug):
-    listing = get_object_or_404(Listing, slug=slug)
+    listing = get_object_or_404(Listing.objects.prefetch_related('images'), slug=slug)
     comments = listing.comments.filter(is_approved_by_ai=True)
+
+    # Zapis do historii 10 ostatnio przeglądanych ogłoszeń w sesji
+    recent_ids = request.session.get('recently_viewed', [])
+    if listing.id in recent_ids:
+        recent_ids.remove(listing.id)
+    recent_ids.insert(0, listing.id)
+    request.session['recently_viewed'] = recent_ids[:10]
 
     is_favorite = False
     if request.user.is_authenticated:
@@ -84,7 +158,7 @@ def listing_detail(request, slug):
 
     if request.method == 'POST' and request.user.is_authenticated:
         if listing.status != 'active':
-            messages.error(request, "To ogłoszenie zostało zakończone. Nie można dodawać komentarzy.")
+            messages.error(request, "To ogłoszenie zostało zakończone lub zarchiwizowane. Nie można dodawać komentarzy.")
             return redirect('listing_detail', slug=listing.slug)
 
         comment_form = ListingCommentForm(request.POST)
@@ -123,36 +197,100 @@ def listing_detail(request, slug):
 @login_required
 def listing_create(request):
     if request.method == 'POST':
-        form = ListingForm(request.POST, request.FILES)
+        form = ListingForm(request.POST)
+        files = request.FILES.getlist('images')
         if form.is_valid():
             listing = form.save(commit=False)
             listing.owner = request.user
+
+            # Zapis dynamicznych parametrów z formularza
+            param_keys = request.POST.getlist('param_key')
+            param_vals = request.POST.getlist('param_val')
+            extra = {}
+            for k, v in zip(param_keys, param_vals):
+                if k.strip() and v.strip():
+                    extra[k.strip()] = v.strip()
+            listing.extra_attributes = extra
+
             listing.save()
+
+            # Zapis wielu zdjęć na Cloudinary
+            for idx, f in enumerate(files):
+                ListingImage.objects.create(
+                    listing=listing,
+                    image=f,
+                    is_main=(idx == 0)
+                )
+
             messages.success(request, 'Twoje ogłoszenie zostało pomyślnie dodane!')
             return redirect('listing_detail', slug=listing.slug)
     else:
-        form = ListingForm()
+        initial = {}
+        if hasattr(request.user, 'profile') and request.user.profile.location:
+            initial['location_ref'] = request.user.profile.location
+        form = ListingForm(initial=initial)
+
     return render(request, 'listings/listing_create.html', {'form': form})
 
 
-# 2. Zarządzanie własnymi ogłoszeniami (Moje ogłoszenia, Edycja, Usuwanie, Status)
+# 3. Zarządzanie własnymi ogłoszeniami (Aktywne i Archiwum)
 @login_required
 def my_listings(request):
-    listings = Listing.objects.filter(owner=request.user).order_by('-created_at')
-    return render(request, 'listings/my_listings.html', {'listings': listings})
+    tab = request.GET.get('tab', 'active')
+    if tab == 'archived':
+        listings = Listing.objects.filter(owner=request.user, status='archived').order_by('-archived_at', '-created_at')
+    else:
+        listings = Listing.objects.filter(owner=request.user).exclude(status='archived').order_by('-created_at')
+
+    archived_count = Listing.objects.filter(owner=request.user, status='archived').count()
+    active_count = Listing.objects.filter(owner=request.user).exclude(status='archived').count()
+
+    return render(request, 'listings/my_listings.html', {
+        'listings': listings,
+        'tab': tab,
+        'archived_count': archived_count,
+        'active_count': active_count,
+    })
 
 
 @login_required
 def listing_edit(request, slug):
     listing = get_object_or_404(Listing, slug=slug, owner=request.user)
     if request.method == 'POST':
-        form = ListingForm(request.POST, request.FILES, instance=listing)
+        form = ListingForm(request.POST, instance=listing)
+        files = request.FILES.getlist('images')
+        delete_ids = request.POST.getlist('delete_images')
+
         if form.is_valid():
-            form.save()
+            listing = form.save(commit=False)
+
+            param_keys = request.POST.getlist('param_key')
+            param_vals = request.POST.getlist('param_val')
+            extra = {}
+            for k, v in zip(param_keys, param_vals):
+                if k.strip() and v.strip():
+                    extra[k.strip()] = v.strip()
+            listing.extra_attributes = extra
+            listing.save()
+
+            # Usuwanie zaznaczonych starych zdjęć
+            if delete_ids:
+                listing.images.filter(id__in=delete_ids).delete()
+
+            # Dodawanie nowych zdjęć
+            has_main = listing.images.filter(is_main=True).exists()
+            for idx, f in enumerate(files):
+                ListingImage.objects.create(
+                    listing=listing,
+                    image=f,
+                    is_main=(not has_main and idx == 0)
+                )
+
             messages.success(request, 'Ogłoszenie zostało zaktualizowane!')
             return redirect('listing_detail', slug=listing.slug)
     else:
         form = ListingForm(instance=listing)
+
     return render(request, 'listings/listing_edit.html', {'form': form, 'listing': listing})
 
 
@@ -161,7 +299,7 @@ def listing_delete(request, slug):
     listing = get_object_or_404(Listing, slug=slug, owner=request.user)
     if request.method == 'POST':
         listing.delete()
-        messages.success(request, 'Ogłoszenie zostało usunięte.')
+        messages.success(request, 'Ogłoszenie zostało trwale usunięte.')
         return redirect('my_listings')
     return render(request, 'listings/listing_confirm_delete.html', {'listing': listing})
 
@@ -175,22 +313,39 @@ def toggle_status(request, slug):
     else:
         listing.status = 'active'
         messages.success(request, f'Aktywowano ponownie ogłoszenie "{listing.title}".')
-    listing.save(update_fields=['status'])
+    listing.save()
     return redirect('my_listings')
 
 
-# 3. System Ulubionych
+@login_required
+def toggle_archive(request, slug):
+    listing = get_object_or_404(Listing, slug=slug, owner=request.user)
+    if listing.status != 'archived':
+        listing.status = 'archived'
+        listing.save()
+        # Automatyczna archiwizacja powiązanych konwersacji
+        PrivateMessage.objects.filter(listing=listing).update(is_archived=True)
+        messages.info(request, f'Ogłoszenie "{listing.title}" oraz powiązane konwersacje zostały przeniesione do archiwum.')
+    else:
+        listing.status = 'active'
+        listing.save()
+        PrivateMessage.objects.filter(listing=listing).update(is_archived=False)
+        messages.success(request, f'Przywrócono ogłoszenie "{listing.title}" z archiwum.')
+    return redirect('my_listings')
+
+
+# 4. System Ulubionych
 @login_required
 def toggle_favorite(request, slug):
     listing = get_object_or_404(Listing, slug=slug)
     favorite, created = Favorite.objects.get_or_create(user=request.user, listing=listing)
-    
+
     if not created:
         favorite.delete()
         messages.info(request, f'Usunięto "{listing.title}" z ulubionych.')
     else:
         messages.success(request, f'Dodano "{listing.title}" do ulubionych!')
-    
+
     next_url = request.META.get('HTTP_REFERER')
     return redirect(next_url if next_url else 'listing_list')
 
@@ -201,24 +356,46 @@ def my_favorites(request):
     return render(request, 'listings/my_favorites.html', {'favorites': favorites})
 
 
-# 4. Moduł konwersacji (Wiązanie z konkretnym ogłoszeniem)
+# 5. Powiadomienia e-mail offline (helper)
+def notify_recipient_if_offline(request, recipient, sender, listing):
+    if not hasattr(recipient, 'profile') or not recipient.profile.email_notifications:
+        return
+    last_act = recipient.profile.last_activity
+    is_offline = not last_act or (timezone.now() - last_act).total_seconds() > 300
+    if is_offline and recipient.email:
+        protocol = 'https' if request.is_secure() else 'http'
+        chat_url = f"{protocol}://{request.get_host()}/chat/{listing.slug}/{sender.username}/"
+        send_mail(
+            subject=f"Nowa wiadomość od {sender.username} ws. {listing.title}",
+            message=f"Cześć {recipient.username}!\n\nUżytkownik {sender.username} wysłał Ci nową wiadomość dotyczącą ogłoszenia \"{listing.title}\".\n\nOdpowiedz tutaj:\n{chat_url}",
+            from_email=settings.DEFAULT_FROM_EMAIL,
+            recipient_list=[recipient.email],
+            fail_silently=True,
+        )
+
+
+# 6. Moduł konwersacji (ze zdjęciami, archiwizacją i zgłoszeniami nadużyć)
 @login_required
 def send_message(request, listing_slug):
     listing = get_object_or_404(Listing, slug=listing_slug, status='active')
-    
+
     if listing.owner == request.user:
         messages.warning(request, "Nie możesz wysłać wiadomości do własnego ogłoszenia.")
         return redirect('listing_detail', slug=listing.slug)
 
     if request.method == 'POST':
-        form = MessageForm(request.POST)
+        form = MessageForm(request.POST, request.FILES)
         if form.is_valid():
             msg = form.save(commit=False)
+            if not msg.content and not msg.image:
+                messages.error(request, "Wpisz treść wiadomości lub załącz zdjęcie.")
+                return render(request, 'listings/send_message.html', {'form': form, 'listing': listing})
+
             msg.listing = listing
             msg.sender = request.user
             msg.recipient = listing.owner
 
-            is_clean, reason = analyze_text_content(msg.content)
+            is_clean, reason = analyze_text_content(msg.content or "")
             if not is_clean:
                 msg.is_blocked_by_ai = True
                 msg.ai_flag_reason = reason
@@ -227,8 +404,8 @@ def send_message(request, listing_slug):
                 return redirect('listing_detail', slug=listing.slug)
             else:
                 msg.save()
+                notify_recipient_if_offline(request, listing.owner, request.user, listing)
                 messages.success(request, "Wiadomość została wysłana!")
-                # Przekierowanie do chatu przypisanego do TEGO ogłoszenia
                 return redirect('chat_thread', listing_slug=listing.slug, username=listing.owner.username)
     else:
         form = MessageForm()
@@ -238,12 +415,7 @@ def send_message(request, listing_slug):
 
 @login_required
 def inbox_view(request):
-    """
-    Wyświetla wątki pogrupowane według pare (ogłoszenie, rozmówca).
-    """
     user = request.user
-    
-    # Pobieramy unikalne pary (listing_id, rozmówca) dla zalogowanego użytkownika
     messages_qs = PrivateMessage.objects.filter(
         Q(sender=user) | Q(recipient=user),
         is_blocked_by_ai=False
@@ -253,7 +425,7 @@ def inbox_view(request):
     for msg in messages_qs:
         partner = msg.recipient if msg.sender == user else msg.sender
         thread_key = (msg.listing_id, partner.id)
-        
+
         if thread_key not in threads_dict:
             threads_dict[thread_key] = {
                 'listing': msg.listing,
@@ -276,9 +448,6 @@ def inbox_view(request):
 
 @login_required
 def chat_thread_view(request, listing_slug, username):
-    """
-    Pełny widok chatu przypisanego do konkretnego ogłoszenia i rozmówcy.
-    """
     listing = get_object_or_404(Listing, slug=listing_slug)
     partner = get_object_or_404(User, username=username)
     user = request.user
@@ -287,7 +456,6 @@ def chat_thread_view(request, listing_slug, username):
         messages.warning(request, "Nie możesz pisać sam ze sobą.")
         return redirect('inbox')
 
-    # Oznaczenie nieprzeczytanych wiadomości w TYM wątku jako przeczytane
     PrivateMessage.objects.filter(
         listing=listing, sender=partner, recipient=user, is_read=False
     ).update(is_read=True)
@@ -299,15 +467,25 @@ def chat_thread_view(request, listing_slug, username):
         (Q(sender=user, recipient=partner) | Q(sender=partner, recipient=user))
     ).order_by('created_at')
 
+    is_thread_archived = (listing.status == 'archived') or chat_messages.filter(is_archived=True).exists()
+
     if request.method == 'POST':
-        form = MessageForm(request.POST)
+        if is_thread_archived:
+            messages.error(request, "Ta konwersacja została zarchiwizowana, ponieważ ogłoszenie jest już nieaktywne.")
+            return redirect('chat_thread', listing_slug=listing.slug, username=partner.username)
+
+        form = MessageForm(request.POST, request.FILES)
         if form.is_valid():
             msg = form.save(commit=False)
+            if not msg.content and not msg.image:
+                messages.error(request, "Wpisz treść wiadomości lub załącz zdjęcie.")
+                return redirect('chat_thread', listing_slug=listing.slug, username=partner.username)
+
             msg.sender = user
             msg.recipient = partner
             msg.listing = listing
 
-            is_clean, reason = analyze_text_content(msg.content)
+            is_clean, reason = analyze_text_content(msg.content or "")
             if not is_clean:
                 msg.is_blocked_by_ai = True
                 msg.ai_flag_reason = reason
@@ -315,7 +493,8 @@ def chat_thread_view(request, listing_slug, username):
                 messages.error(request, f"Wiadomość zablokowana przez moderację AI: {reason}")
             else:
                 msg.save()
-            
+                notify_recipient_if_offline(request, partner, user, listing)
+
             return redirect('chat_thread', listing_slug=listing.slug, username=partner.username)
     else:
         form = MessageForm()
@@ -324,5 +503,103 @@ def chat_thread_view(request, listing_slug, username):
         'listing': listing,
         'partner': partner,
         'chat_messages': chat_messages,
-        'form': form
+        'form': form,
+        'is_thread_archived': is_thread_archived,
+    })
+
+
+# 7. Zgłaszanie nadużyć (Flagowanie konwersacji) i Panel Moderatora
+@login_required
+def report_conversation(request, listing_slug, username):
+    listing = get_object_or_404(Listing, slug=listing_slug)
+    reported_user = get_object_or_404(User, username=username)
+
+    if request.method == 'POST':
+        reason = request.POST.get('reason', '').strip()
+        if not reason:
+            messages.error(request, "Podaj powód zgłoszenia.")
+            return redirect('chat_thread', listing_slug=listing.slug, username=reported_user.username)
+
+        # Wstępna analiza wszystkich wiadomości zgłoszonego użytkownika w tym wątku
+        msgs = PrivateMessage.objects.filter(
+            listing=listing, sender=reported_user, recipient=request.user
+        )
+        risk_score = 15
+        notes = []
+        for m in msgs:
+            is_clean, flag = analyze_text_content(m.content or "")
+            if not is_clean:
+                risk_score = max(risk_score, 85)
+                notes.append(flag)
+            if m.image:
+                risk_score = max(risk_score, 40)
+                notes.append("Wątek zawiera załącznik graficzny do weryfikacji.")
+
+        if any(word in reason.lower() for word in ['oszust', 'wyłudzenie', 'groźby', 'spam', 'link', 'blik']):
+            risk_score = max(risk_score, 75)
+            notes.append("Słowa kluczowe wysokiego ryzyka w opisie zgłoszenia.")
+
+        AbuseReport.objects.create(
+            reporter=request.user,
+            reported_user=reported_user,
+            listing=listing,
+            reason=reason,
+            ai_risk_score=risk_score,
+            ai_summary="; ".join(set(notes)) if notes else "Brak oczywistych naruszeń słownikowych – wymaga oceny moderatora."
+        )
+        messages.warning(request, "Konwersacja została zgłoszona i przekazana do moderacji.")
+        return redirect('chat_thread', listing_slug=listing.slug, username=reported_user.username)
+
+    return redirect('inbox')
+
+
+@login_required
+def moderator_panel(request):
+    if not request.user.is_staff:
+        messages.error(request, "Brak uprawnień moderatora.")
+        return redirect('listing_list')
+
+    reports = AbuseReport.objects.select_related('reporter', 'reported_user', 'listing').all()
+    selected_report = None
+    thread_messages = []
+
+    report_id = request.GET.get('report_id')
+    if report_id:
+        selected_report = get_object_or_404(AbuseReport, id=report_id)
+        thread_messages = PrivateMessage.objects.filter(
+            listing=selected_report.listing
+        ).filter(
+            Q(sender=selected_report.reporter, recipient=selected_report.reported_user) |
+            Q(sender=selected_report.reported_user, recipient=selected_report.reporter)
+        ).order_by('created_at')
+
+    if request.method == 'POST' and request.POST.get('report_id'):
+        rep = get_object_or_404(AbuseReport, id=request.POST.get('report_id'))
+        action = request.POST.get('action')
+        rep.moderator_notes = request.POST.get('moderator_notes', '')
+
+        if action == 'ban_user':
+            rep.reported_user.is_active = False
+            rep.reported_user.save()
+            rep.status = 'resolved_banned'
+            messages.success(request, f"Użytkownik {rep.reported_user.username} został zablokowany.")
+        elif action == 'delete_content':
+            PrivateMessage.objects.filter(
+                listing=rep.listing,
+                sender=rep.reported_user,
+                recipient=rep.reporter
+            ).update(is_blocked_by_ai=True, ai_flag_reason="Usunięte przez moderatora")
+            rep.status = 'resolved_deleted'
+            messages.info(request, "Treści wysłane przez zgłoszonego użytkownika zostały ukryte.")
+        elif action == 'dismiss':
+            rep.status = 'dismissed'
+            messages.info(request, "Zgłoszenie zostało odrzucone.")
+
+        rep.save()
+        return redirect('moderator_panel')
+
+    return render(request, 'listings/moderator_panel.html', {
+        'reports': reports,
+        'selected_report': selected_report,
+        'thread_messages': thread_messages,
     })

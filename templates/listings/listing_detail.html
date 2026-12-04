@@ -4,7 +4,11 @@
 <div class="row justify-content-center">
     <div class="col-md-8">
 
-        {% if listing.status != 'active' %}
+        {% if listing.status == 'archived' %}
+            <div class="alert alert-secondary text-center fw-bold mb-4 shadow-sm">
+                📦 To ogłoszenie zostało ZARCHIWIZOWANE przez autora.
+            </div>
+        {% elif listing.status != 'active' %}
             <div class="alert alert-warning text-center fw-bold mb-4 shadow-sm">
                 ⚠️ To ogłoszenie zostało oznaczone jako SPRZEDANE / ZAKOŃCZONE.
             </div>
@@ -12,13 +16,24 @@
 
         <!-- Karta ogłoszenia -->
         <div class="card shadow-sm mb-4">
-            
-            {% if listing.image %}
-                <!-- Klikalne zdjęcie z widocznym całym kadrem -->
+
+            {% if listing.main_image %}
                 <div class="text-center bg-dark rounded-top position-relative" style="cursor: pointer;" data-bs-toggle="modal" data-bs-target="#imageModal" title="Kliknij, aby powiększyć">
-                    <img src="{{ listing.image.url }}" class="img-fluid rounded-top" alt="{{ listing.title }}" style="max-height: 450px; width: 100%; object-fit: contain;">
+                    <img id="mainGalleryImg" src="{{ listing.main_image.url }}" class="img-fluid rounded-top" alt="{{ listing.title }}" style="max-height: 450px; width: 100%; object-fit: contain;">
                     <span class="badge bg-dark bg-opacity-75 position-absolute bottom-0 end-0 m-2">🔍 Kliknij, aby powiększyć</span>
                 </div>
+
+                <!-- Miniaturki wielu zdjęć -->
+                {% if listing.images.count > 1 %}
+                    <div class="d-flex gap-2 p-2 bg-light border-bottom overflow-auto">
+                        {% for img in listing.images.all %}
+                            <img src="{{ img.image.url }}"
+                                 onclick="document.getElementById('mainGalleryImg').src=this.src; document.getElementById('modalGalleryImg').src=this.src;"
+                                 class="rounded border"
+                                 style="width: 75px; height: 60px; object-fit: cover; cursor: pointer;">
+                        {% endfor %}
+                    </div>
+                {% endif %}
             {% else %}
                 <div class="bg-secondary text-white text-center py-5 rounded-top">
                     <span class="fs-4">Brak zdjęcia</span>
@@ -28,18 +43,16 @@
             <div class="card-body">
                 <div class="d-flex justify-content-between align-items-center mb-3">
                     <div>
-                        <span class="badge bg-secondary me-2">{{ listing.category.name }}</span>
+                        <span class="badge bg-secondary me-2">{{ listing.category }}</span>
                         <small class="text-muted">Wyświetleń: {{ listing.views_count }}</small>
                     </div>
                     <div class="d-flex gap-2">
-                        <!-- Przycisk Udostępnij -->
-                        <button type="button" id="shareButton" class="btn btn-outline-secondary btn-sm rounded-pill" title="Udostępnij ogłoszenie">
+                        <button type="button" id="shareButton" class="btn btn-outline-secondary btn-sm rounded-pill">
                             🔗 Udostępnij
                         </button>
 
-                        <!-- Przycisk Ulubione -->
                         {% if user.is_authenticated %}
-                            <a href="{% url 'toggle_favorite' slug=listing.slug %}" class="btn btn-outline-danger btn-sm rounded-pill" title="Dodaj/usuń z ulubionych">
+                            <a href="{% url 'toggle_favorite' slug=listing.slug %}" class="btn btn-outline-danger btn-sm rounded-pill">
                                 {% if is_favorite %}❤️ W ulubionych{% else %}🤍 Dodaj do ulubionych{% endif %}
                             </a>
                         {% endif %}
@@ -48,7 +61,20 @@
 
                 <h2>{{ listing.title }}</h2>
                 <h4 class="text-primary fw-bold my-3">{{ listing.display_price }} {% if listing.is_negotiable %}<small class="text-muted fs-6">(do negocjacji)</small>{% endif %}</h4>
-                
+
+                <!-- Dynamiczne parametry kategorii (JSONField) -->
+                {% if listing.extra_attributes %}
+                    <div class="row g-2 mb-3">
+                        {% for key, val in listing.extra_attributes.items %}
+                            <div class="col-auto">
+                                <span class="badge bg-light text-dark border px-3 py-2">
+                                    <span class="text-muted">{{ key }}:</span> <strong>{{ val }}</strong>
+                                </span>
+                            </div>
+                        {% endfor %}
+                    </div>
+                {% endif %}
+
                 <hr>
                 <h5>Opis ogłoszenia</h5>
                 <p class="card-text" style="white-space: pre-line;">{{ listing.description }}</p>
@@ -57,17 +83,20 @@
                 <div class="row text-muted">
                     <div class="col-md-6">
                         <p><strong>Stan:</strong> {{ listing.get_condition_display|default:"Nie dotyczy" }}</p>
-                        <p><strong>Lokalizacja:</strong> {{ listing.location }}</p>
+                        <p><strong>Lokalizacja:</strong> {{ listing.location_ref|default:listing.location }}</p>
+                        {% if listing.owner.profile.show_phone and listing.owner.profile.phone_number %}
+                            <p><strong>Telefon:</strong> {{ listing.owner.profile.phone_number }}</p>
+                        {% endif %}
                     </div>
                     <div class="col-md-6">
                         <p><strong>Dodający:</strong> {{ listing.owner.username }}</p>
                         <p><strong>Data:</strong> {{ listing.created_at|date:"d.m.Y H:i" }}</p>
-                        
+
                         {% if user.is_authenticated and user != listing.owner %}
                             {% if listing.status == 'active' %}
                                 <a href="{% url 'send_message' listing_slug=listing.slug %}" class="btn btn-outline-primary btn-sm mt-2">💬 Napisz wiadomość prywatną</a>
                             {% else %}
-                                <button class="btn btn-secondary btn-sm mt-2" disabled>Ogłoszenie zakończone</button>
+                                <button class="btn btn-secondary btn-sm mt-2" disabled>Ogłoszenie nieaktywne</button>
                             {% endif %}
                         {% endif %}
                     </div>
@@ -94,7 +123,7 @@
                     {% endif %}
                 {% else %}
                     <div class="alert alert-light text-muted">
-                        Komentowanie tego ogłoszenia zostało wyłączone, ponieważ oferta jest zakończona.
+                        Komentowanie tego ogłoszenia zostało wyłączone, ponieważ oferta jest zakończona lub zarchiwizowana.
                     </div>
                 {% endif %}
 
@@ -116,24 +145,22 @@
     </div>
 </div>
 
-<!-- Modal dla pełnego zdjęcia -->
-{% if listing.image %}
-<div class="modal fade" id="imageModal" tabindex="-1" aria-labelledby="imageModalLabel" aria-hidden="true">
+{% if listing.main_image %}
+<div class="modal fade" id="imageModal" tabindex="-1" aria-hidden="true">
   <div class="modal-dialog modal-dialog-centered modal-xl">
     <div class="modal-content bg-dark border-0">
       <div class="modal-header border-0">
-        <h5 class="modal-title text-white" id="imageModalLabel">{{ listing.title }}</h5>
+        <h5 class="modal-title text-white">{{ listing.title }}</h5>
         <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Zamknij"></button>
       </div>
       <div class="modal-body text-center p-0 mb-3">
-        <img src="{{ listing.image.url }}" class="img-fluid rounded" style="max-height: 85vh; object-fit: contain;">
+        <img id="modalGalleryImg" src="{{ listing.main_image.url }}" class="img-fluid rounded" style="max-height: 85vh; object-fit: contain;">
       </div>
     </div>
   </div>
 </div>
 {% endif %}
 
-<!-- Skrypt obsługi natywnego udostępniania -->
 <script>
 document.getElementById('shareButton').addEventListener('click', async () => {
     const shareData = {
@@ -145,17 +172,12 @@ document.getElementById('shareButton').addEventListener('click', async () => {
     if (navigator.share) {
         try {
             await navigator.share(shareData);
-        } catch (err) {
-            console.log('Anulowano udostępnianie:', err);
-        }
+        } catch (err) {}
     } else {
-        // Fallback dla przeglądarek bez obsługi Web Share API (np. stary Desktop)
         try {
             await navigator.clipboard.writeText(window.location.href);
             alert('Link do ogłoszenia został skopiowany do schowka!');
-        } catch (err) {
-            alert('Nie udało się skopiować linku.');
-        }
+        } catch (err) {}
     }
 });
 </script>
