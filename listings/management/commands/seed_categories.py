@@ -10,8 +10,8 @@ CATEGORIES_TREE = [
         "children": [
             {"name": "Koncerty i festiwale", "custom_fields": ["Data wydarzenia", "Artysta / Zespół", "Miejsce", "Rodzaj biletu"]},
             {"name": "Bilety i wejściówki", "custom_fields": ["Data wydarzenia", "Liczba biletów", "Sektor / Rząd"]},
-            {"name": "Warsztaty, szkolenia i konferencje", "custom_fields": ["Data wydarzenia", "Tematyka", "Tryb (stacjonarnie/online)"]},
-            {"name": "Wydarzenia sportowe i rekreacyjne", "custom_fields": ["Data wydarzenia", "Dyscyplina", "Poziom zaawansowania"]},
+            {"name": "Warsztaty i konferencje", "custom_fields": ["Data wydarzenia", "Tematyka", "Tryb (stacjonarnie/online)"]},
+            {"name": "Wydarzenia sportowe", "custom_fields": ["Data wydarzenia", "Dyscyplina", "Poziom zaawansowania"]},
             {"name": "Spotkania lokalne i hobby", "custom_fields": ["Data wydarzenia", "Godzina", "Miejsce spotkania"]},
             {"name": "Teatr, kino i wystawy", "custom_fields": ["Data wydarzenia", "Tytuł", "Miejsce"]},
         ],
@@ -123,11 +123,11 @@ class Command(BaseCommand):
     def handle(self, *args, **kwargs):
         created_count = 0
         for cat_data in CATEGORIES_TREE:
-            parent_slug = slugify(cat_data["name"])
+            parent_slug = slugify(cat_data["name"])[:50].rstrip("-")
             parent_obj, created = Category.objects.update_or_create(
                 slug=parent_slug,
                 defaults={
-                    "name": cat_data["name"],
+                    "name": cat_data["name"][:50],
                     "parent": None,
                     "order": cat_data["order"],
                     "custom_fields": cat_data.get("custom_fields", []),
@@ -137,11 +137,12 @@ class Command(BaseCommand):
                 created_count += 1
 
             for idx, sub_data in enumerate(cat_data.get("children", []), start=1):
-                sub_slug = slugify(f"{cat_data['name']}-{sub_data['name']}")
+                raw_sub_slug = slugify(f"{cat_data['name']}-{sub_data['name']}")
+                sub_slug = raw_sub_slug[:50].rstrip("-")
                 _, sub_created = Category.objects.update_or_create(
                     slug=sub_slug,
                     defaults={
-                        "name": sub_data["name"],
+                        "name": sub_data["name"][:50],
                         "parent": parent_obj,
                         "order": idx,
                         "custom_fields": sub_data.get("custom_fields", []),
