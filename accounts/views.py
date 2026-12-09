@@ -108,7 +108,7 @@ def delete_account_view(request):
         user = request.user
         logout(request)
         user.delete()
-        messages.success(request, 'Twoje konto oraz powiązane dane zostały trwale usunięte zgodnie z RODO.')
+        messages.success(request, 'Twoje konto oraz powiązane dane zostały trwale usunięte.')
         return redirect('listing_list')
 
     return redirect('profile')

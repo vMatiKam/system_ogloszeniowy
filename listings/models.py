@@ -155,7 +155,7 @@ class Listing(models.Model):
 
 class ListingImage(models.Model):
     listing = models.ForeignKey(Listing, on_delete=models.CASCADE, related_name='images', verbose_name="Ogłoszenie")
-    image = models.ImageField(upload_to='listings_photos/', verbose_name="Zdjęcie")
+    image = models.ImageField(upload_to='listings_photos/', max_length=500, verbose_name="Zdjęcie")
     is_main = models.BooleanField(default=False, verbose_name="Zdjęcie główne")
     created_at = models.DateTimeField(auto_now_add=True)
 

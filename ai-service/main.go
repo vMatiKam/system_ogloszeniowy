@@ -53,17 +53,20 @@ type SearchResponse struct {
 // --- SŁOWNIK SEMANTYCZNY (SYNONIMY I KONTEKST PO POLSKU) ---
 
 var semanticGroups = [][]string{
-	{"samochod", "auto", "pojazd", "osobowy", "sedan", "kombi", "suv", "hatchback"},
-	{"rower", "jednoslad", "kolarzowka", "mtb", "gorski", "szosowy", "hulajnoga"},
-	{"telefon", "smartfon", "komorka", "iphone", "samsung", "xiaomi", "android", "ios"},
-	{"komputer", "laptop", "notebook", "pc", "macbook", "ultrabook", "stacjonarny"},
-	{"fotel", "krzeslo", "siedzenie", "biurowy", "ergonomiczny", "kanapa", "sofa"},
-	{"mieszkanie", "kawalerka", "apartament", "lokal", "wynajem", "pokoj", "dom"},
-	{"ubranie", "odziez", "kurtka", "bluza", "spodnie", "buty", "obuwie", "koszulka"},
-	{"meble", "szafa", "biurko", "stol", "lozko", "regal", "komoda"},
-	{"praca", "zlecenie", "usluga", "pomoc", "korepetycje", "naprawa", "serwis"},
+	{"samochod", "auto", "pojazd", "osobowy", "sedan", "kombi", "suv", "hatchback", "skoda", "toyota", "audi", "vw"},
+	{"kolo", "kola", "opona", "opony", "felga", "felgi", "alufelgi", "ogumienie", "bieznik"},
+	{"rower", "jednoslad", "kolarzowka", "mtb", "gorski", "szosowy", "hulajnoga", "skuter", "motocykl", "vespa", "yamaha"},
+	{"telefon", "smartfon", "komorka", "iphone", "samsung", "galaxy", "xiaomi", "android", "ios"},
+	{"komputer", "laptop", "notebook", "pc", "macbook", "ultrabook", "stacjonarny", "monitor", "klawiatura"},
+	{"fotel", "krzeslo", "siedzenie", "biurowy", "ergonomiczny", "kanapa", "sofa", "naroznik"},
+	{"mieszkanie", "kawalerka", "apartament", "lokal", "wynajem", "pokoj", "dom", "garaz"},
+	{"ubranie", "odziez", "kurtka", "bluza", "spodnie", "buty", "obuwie", "sneakersy", "sukienka", "plaszcz", "garnitur"},
+	{"meble", "szafa", "biurko", "stol", "lozko", "regal", "komoda", "lustro", "lampa"},
+	{"praca", "zlecenie", "usluga", "pomoc", "korepetycje", "naprawa", "serwis", "remont"},
 	{"darmowe", "za darmo", "bezplatnie", "oddam", "gratis", "prezent"},
-	{"ksiazka", "ksiazki", "lektura", "czytanie", "czytania", "powiesc", "podrecznik", "literatura", "biblioteka", "czytelnia"},
+	{"ksiazka", "ksiazki", "lektura", "czytanie", "powiesc", "podrecznik", "literatura", "komiks", "wiedzmin"},
+	{"muzyka", "koncert", "festiwal", "gitara", "pianino", "instrument", "sluchawki", "audio"},
+	{"bilet", "bilety", "wejsciowka", "karnet", "voucher", "wydarzenie", "teatr", "kino", "mecz"},
 }
 
 func normalizePolish(s string) string {
@@ -96,6 +99,47 @@ func tokenize(s string) []string {
 	return tokens
 }
 
+// stemMatch sprawdza, czy dwa słowa są tym samym wyrazem lub mają wspólny rdzeń (fleksja polska),
+// ale blokuje fałszywe dopasowania typu "kolo" -> "kolor" czy "dom" -> "domofon".
+func stemMatch(docWord, queryTerm string) bool {
+	if docWord == queryTerm {
+		return true
+	}
+	// Dla krótkich słów (<= 4 znaki, np. "kolo", "auto", "stol") wymagamy dokładnego słowa
+	// lub typowej polskiej końcówki fleksyjnej (1-2 znaki, bez spółgłoski zmieniającej znaczenie jak "r" w "kolor")
+	if len(queryTerm) <= 4 {
+		if strings.HasPrefix(docWord, queryTerm) && len(docWord)-len(queryTerm) <= 2 {
+			suffix := docWord[len(queryTerm):]
+			// Wykluczamy zmianę rdzenia typu kolo -> kolor / kolory
+			if queryTerm == "kolo" && strings.HasPrefix(suffix, "r") {
+				return false
+			}
+			return true
+		}
+		return false
+	}
+
+	// Dla dłuższych słów (>= 5 znaków) porównujemy rdzeń (pierwsze N-2 znaki, min. 5)
+	stemLen := len(queryTerm) - 2
+	if stemLen < 5 {
+		stemLen = 5
+	}
+	if len(queryTerm) >= stemLen && len(docWord) >= stemLen {
+		return docWord[:stemLen] == queryTerm[:stemLen]
+	}
+	return false
+}
+
+func countTermMatches(docTokens []string, term string) int {
+	matches := 0
+	for _, dt := range docTokens {
+		if stemMatch(dt, term) {
+			matches++
+		}
+	}
+	return matches
+}
+
 func expandWithSynonyms(tokens []string) map[string]float64 {
 	weights := make(map[string]float64)
 	for _, t := range tokens {
@@ -103,7 +147,7 @@ func expandWithSynonyms(tokens []string) map[string]float64 {
 		for _, group := range semanticGroups {
 			matched := false
 			for _, word := range group {
-				if strings.HasPrefix(t, word) || strings.HasPrefix(word, t) {
+				if stemMatch(word, t) || stemMatch(t, word) {
 					matched = true
 					break
 				}
@@ -284,24 +328,24 @@ func searchHandler(w http.ResponseWriter, r *http.Request) {
 
 	results := make([]SearchResult, 0)
 	for _, item := range req.Listings {
-		titleNorm := normalizePolish(item.Title)
-		descNorm := normalizePolish(item.Description)
-		catNorm := normalizePolish(item.Category)
+		titleTokens := tokenize(item.Title)
+		descTokens := tokenize(item.Description)
+		catTokens := tokenize(item.Category)
 
 		var score float64
 		for term, weight := range expandedQuery {
-			if strings.Contains(titleNorm, term) {
-				score += 3.0 * weight
+			if c := countTermMatches(titleTokens, term); c > 0 {
+				score += 3.0 * weight * float64(min(c, 2))
 			}
-			if strings.Contains(catNorm, term) {
+			if c := countTermMatches(catTokens, term); c > 0 {
 				score += 2.0 * weight
 			}
-			if strings.Contains(descNorm, term) {
-				score += 1.0 * weight
+			if c := countTermMatches(descTokens, term); c > 0 {
+				score += 1.0 * weight * float64(min(c, 2))
 			}
 		}
 
-		if score > 0 {
+		if score >= 1.0 {
 			results = append(results, SearchResult{
 				ID:    item.ID,
 				Score: score,
