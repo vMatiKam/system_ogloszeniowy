@@ -185,19 +185,18 @@ func askGemini(prompt string, timeout time.Duration) (string, bool) {
 	}
 	bodyBytes, _ := json.Marshal(payload)
 
-	models := []string{
-		"gemini-3.5-flash-lite",
-		"gemini-3.5-flash",
-		"gemini-2.5-flash-lite",
+	url := "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=" + apiKey
+	perAttemptTimeout := 4500 * time.Millisecond
+	if timeout < perAttemptTimeout {
+		perAttemptTimeout = timeout
 	}
+	client := &http.Client{Timeout: perAttemptTimeout}
 
-	client := &http.Client{Timeout: timeout}
-
-	for _, model := range models {
-		url := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s", model, apiKey)
+	for attempt := 1; attempt <= 2; attempt++ {
 		resp, err := client.Post(url, "application/json", bytes.NewBuffer(bodyBytes))
 		if err != nil {
-			log.Printf("Gemini (%s) HTTP error: %v", model, err)
+			log.Printf("Gemini attempt %d HTTP error: %v", attempt, err)
+			time.Sleep(300 * time.Millisecond)
 			continue
 		}
 
@@ -205,10 +204,9 @@ func askGemini(prompt string, timeout time.Duration) (string, bool) {
 		resp.Body.Close()
 
 		if resp.StatusCode != 200 {
-			log.Printf("Gemini (%s) non-200 status=%d body=%s", model, resp.StatusCode, string(rawResp))
-			// Przy chwilowym przeciążeniu (503) lub limicie (429) próbujemy kolejny model
-			if resp.StatusCode == 503 || resp.StatusCode == 429 || resp.StatusCode == 404 {
-				time.Sleep(300 * time.Millisecond)
+			log.Printf("Gemini attempt %d non-200 status=%d body=%s", attempt, resp.StatusCode, string(rawResp))
+			if (resp.StatusCode == 503 || resp.StatusCode == 429) && attempt < 2 {
+				time.Sleep(400 * time.Millisecond)
 				continue
 			}
 			return "", false
@@ -224,8 +222,7 @@ func askGemini(prompt string, timeout time.Duration) (string, bool) {
 			} `json:"candidates"`
 		}
 		if err := json.Unmarshal(rawResp, &geminiOut); err != nil || len(geminiOut.Candidates) == 0 {
-			log.Printf("Gemini (%s) JSON parse error: %v", model, err)
-			continue
+			return "", false
 		}
 
 		rawJSON := strings.TrimSpace(geminiOut.Candidates[0].Content.Parts[0].Text)
