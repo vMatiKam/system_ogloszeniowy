@@ -231,61 +231,80 @@ func askOpenAI(prompt string, timeout time.Duration) (string, bool) {
 		return "", false
 	}
 
-	payload := map[string]interface{}{
-		"model":       "meta-llama/llama-3.3-70b-instruct:free",
-		"temperature": 0.1,
-		"messages": []map[string]string{
-			{"role": "system", "content": "Odpowiadasz wyłącznie poprawnym obiektem JSON zgodnym ze schematem z polecenia. Nie dodawaj żadnego tekstu poza JSON."},
-			{"role": "user", "content": prompt},
-		},
+	freeModels := []string{
+		"google/gemma-3-27b-it:free",
+		"mistralai/mistral-small-3.1-24b-instruct:free",
+		"qwen/qwen3-30b-a3b:free",
 	}
-	bodyBytes, _ := json.Marshal(payload)
 
 	endpoint := "https://" + "openrouter.ai/api/v1/chat/completions"
-	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewBuffer(bodyBytes))
-	if err != nil {
-		return "", false
+	perModelTimeout := timeout / time.Duration(len(freeModels))
+	if perModelTimeout < 4*time.Second {
+		perModelTimeout = 4 * time.Second
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+apiKey)
-	req.Header.Set("HTTP-Referer", "https://system-ogloszeniowy.onrender.com")
-	req.Header.Set("X-Title", "System Ogloszeniowy AI")
+	client := &http.Client{Timeout: perModelTimeout}
 
-	client := &http.Client{Timeout: timeout}
-	resp, err := client.Do(req)
-	if err != nil {
-		log.Printf("OpenRouter HTTP error: %v", err)
-		return "", false
-	}
-	defer resp.Body.Close()
+	for _, model := range freeModels {
+		payload := map[string]interface{}{
+			"model":       model,
+			"temperature": 0.1,
+			"messages": []map[string]string{
+				{"role": "system", "content": "Odpowiadasz wyłącznie poprawnym obiektem JSON zgodnym ze schematem z polecenia. Nie dodawaj żadnego tekstu poza JSON."},
+				{"role": "user", "content": prompt},
+			},
+		}
+		bodyBytes, _ := json.Marshal(payload)
 
-	rawResp, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != 200 {
-		log.Printf("OpenRouter non-200 status=%d body=%s", resp.StatusCode, string(rawResp))
-		return "", false
+		req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewBuffer(bodyBytes))
+		if err != nil {
+			continue
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+apiKey)
+		req.Header.Set("HTTP-Referer", "https://system-ogloszeniowy.onrender.com")
+		req.Header.Set("X-Title", "System Ogloszeniowy AI")
+
+		resp, err := client.Do(req)
+		if err != nil {
+			log.Printf("OpenRouter (%s) HTTP error: %v", model, err)
+			continue
+		}
+
+		rawResp, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+
+		if resp.StatusCode != 200 {
+			log.Printf("OpenRouter (%s) non-200 status=%d body=%s", model, resp.StatusCode, string(rawResp))
+			continue
+		}
+
+		var openAIOut struct {
+			Choices []struct {
+				Message struct {
+					Content string `json:"content"`
+				} `json:"message"`
+			} `json:"choices"`
+		}
+		if err := json.Unmarshal(rawResp, &openAIOut); err != nil || len(openAIOut.Choices) == 0 {
+			log.Printf("OpenRouter (%s) JSON parse error: %v | raw=%s", model, err, string(rawResp))
+			continue
+		}
+
+		content := cleanJSONMarkdown(openAIOut.Choices[0].Message.Content)
+		if content != "" {
+			return content, true
+		}
 	}
 
-	var openAIOut struct {
-		Choices []struct {
-			Message struct {
-				Content string `json:"content"`
-			} `json:"message"`
-		} `json:"choices"`
-	}
-	if err := json.Unmarshal(rawResp, &openAIOut); err != nil || len(openAIOut.Choices) == 0 {
-		log.Printf("OpenRouter JSON parse error (status=%d): %v | raw=%s", resp.StatusCode, err, string(rawResp))
-		return "", false
-	}
-
-	return cleanJSONMarkdown(openAIOut.Choices[0].Message.Content), true
+	return "", false
 }
 
-// askAI próbuje najpierw Google Gemini, a w razie błędu/503 przełącza się na OpenAI
+// askAI próbuje najpierw Google Gemini (14s), a w razie błędu/przeciążenia przełącza się na OpenRouter (12s)
 func askAI(prompt string) (string, string, bool) {
-	if res, ok := askGemini(prompt, 8000*time.Millisecond); ok {
+	if res, ok := askGemini(prompt, 14*time.Second); ok {
 		return res, "gemini", true
 	}
-	if res, ok := askOpenAI(prompt, 4000*time.Millisecond); ok {
+	if res, ok := askOpenAI(prompt, 12*time.Second); ok {
 		return res, "openrouter", true
 	}
 	return "", "fallback-go", false
