@@ -166,7 +166,15 @@ func expandWithSynonyms(tokens []string) map[string]float64 {
 	return weights
 }
 
-// --- POMOCNICZA FUNKCJA WYWOŁANIA GEMINI API ---
+// --- WYWOŁANIA ZEWNĘTRZNYCH MODELI AI (GEMINI + OPENAI) ---
+
+func cleanJSONMarkdown(raw string) string {
+	s := strings.TrimSpace(raw)
+	s = strings.TrimPrefix(s, "```json")
+	s = strings.TrimPrefix(s, "```")
+	s = strings.TrimSuffix(s, "```")
+	return strings.TrimSpace(s)
+}
 
 func askGemini(prompt string, timeout time.Duration) (string, bool) {
 	apiKey := os.Getenv("GEMINI_API_KEY")
@@ -185,59 +193,107 @@ func askGemini(prompt string, timeout time.Duration) (string, bool) {
 	}
 	bodyBytes, _ := json.Marshal(payload)
 
-	url := "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=" + apiKey
-	perAttemptTimeout := 4500 * time.Millisecond
-	if timeout < perAttemptTimeout {
-		perAttemptTimeout = timeout
+	url := "[https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=](https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=)" + apiKey
+	client := &http.Client{Timeout: timeout}
+	resp, err := client.Post(url, "application/json", bytes.NewBuffer(bodyBytes))
+	if err != nil {
+		log.Printf("Gemini HTTP error: %v", err)
+		return "", false
 	}
-	client := &http.Client{Timeout: perAttemptTimeout}
+	defer resp.Body.Close()
 
-	for attempt := 1; attempt <= 2; attempt++ {
-		resp, err := client.Post(url, "application/json", bytes.NewBuffer(bodyBytes))
-		if err != nil {
-			log.Printf("Gemini attempt %d HTTP error: %v", attempt, err)
-			time.Sleep(300 * time.Millisecond)
-			continue
-		}
-
-		rawResp, _ := io.ReadAll(resp.Body)
-		resp.Body.Close()
-
-		if resp.StatusCode != 200 {
-			log.Printf("Gemini attempt %d non-200 status=%d body=%s", attempt, resp.StatusCode, string(rawResp))
-			if (resp.StatusCode == 503 || resp.StatusCode == 429) && attempt < 2 {
-				time.Sleep(400 * time.Millisecond)
-				continue
-			}
-			return "", false
-		}
-
-		var geminiOut struct {
-			Candidates []struct {
-				Content struct {
-					Parts []struct {
-						Text string `json:"text"`
-					} `json:"parts"`
-				} `json:"content"`
-			} `json:"candidates"`
-		}
-		if err := json.Unmarshal(rawResp, &geminiOut); err != nil || len(geminiOut.Candidates) == 0 {
-			return "", false
-		}
-
-		rawJSON := strings.TrimSpace(geminiOut.Candidates[0].Content.Parts[0].Text)
-		rawJSON = strings.TrimPrefix(rawJSON, "```json")
-		rawJSON = strings.TrimPrefix(rawJSON, "```")
-		rawJSON = strings.TrimSuffix(rawJSON, "```")
-		return strings.TrimSpace(rawJSON), true
+	rawResp, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != 200 {
+		log.Printf("Gemini non-200 status=%d body=%s", resp.StatusCode, string(rawResp))
+		return "", false
 	}
 
-	return "", false
+	var geminiOut struct {
+		Candidates []struct {
+			Content struct {
+				Parts []struct {
+					Text string `json:"text"`
+				} `json:"parts"`
+			} `json:"content"`
+		} `json:"candidates"`
+	}
+	if err := json.Unmarshal(rawResp, &geminiOut); err != nil || len(geminiOut.Candidates) == 0 {
+		log.Printf("Gemini JSON parse error: %v", err)
+		return "", false
+	}
+
+	return cleanJSONMarkdown(geminiOut.Candidates[0].Content.Parts[0].Text), true
+}
+
+func askOpenAI(prompt string, timeout time.Duration) (string, bool) {
+	apiKey := os.Getenv("OPENAI_API_KEY")
+	if apiKey == "" {
+		return "", false
+	}
+
+	payload := map[string]interface{}{
+		"model":       "gpt-4o-mini",
+		"temperature": 0.1,
+		"response_format": map[string]string{
+			"type": "json_object",
+		},
+		"messages": []map[string]string{
+			{"role": "system", "content": "Odpowiadasz wyłącznie poprawnym obiektem JSON zgodnym ze schematem z polecenia."},
+			{"role": "user", "content": prompt},
+		},
+	}
+	bodyBytes, _ := json.Marshal(payload)
+
+	req, err := http.NewRequest(http.MethodPost, "[https://api.openai.com/v1/chat/completions](https://api.openai.com/v1/chat/completions)", bytes.NewBuffer(bodyBytes))
+	if err != nil {
+		return "", false
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+
+	client := &http.Client{Timeout: timeout}
+	resp, err := client.Do(req)
+	if err != nil {
+		log.Printf("OpenAI HTTP error: %v", err)
+		return "", false
+	}
+	defer resp.Body.Close()
+
+	rawResp, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != 200 {
+		log.Printf("OpenAI non-200 status=%d body=%s", resp.StatusCode, string(rawResp))
+		return "", false
+	}
+
+	var openAIOut struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(rawResp, &openAIOut); err != nil || len(openAIOut.Choices) == 0 {
+		log.Printf("OpenAI JSON parse error: %v", err)
+		return "", false
+	}
+
+	return cleanJSONMarkdown(openAIOut.Choices[0].Message.Content), true
+}
+
+// askAI próbuje najpierw Google Gemini, a w razie błędu/503 przełącza się na OpenAI
+func askAI(prompt string) (string, string, bool) {
+	if res, ok := askGemini(prompt, 4500*time.Millisecond); ok {
+		return res, "gemini", true
+	}
+	if res, ok := askOpenAI(prompt, 5500*time.Millisecond); ok {
+		return res, "openai", true
+	}
+	return "", "fallback-go", false
 }
 
 // --- MODERACJA AI ---
 
-func callExternalGeminiModeration(text, imageURL, context string) (bool, int, string, bool) {
+func callExternalAIModeration(text, imageURL, context string) (bool, int, string, bool) {
 	if strings.TrimSpace(text) == "" {
 		return true, 0, "", false
 	}
@@ -250,7 +306,7 @@ func callExternalGeminiModeration(text, imageURL, context string) (bool, int, st
 		context, text, imageURL,
 	)
 
-	rawJSON, ok := askGemini(prompt, 8*time.Second)
+	rawJSON, provider, ok := askAI(prompt)
 	if !ok {
 		return true, 0, "", false
 	}
@@ -259,6 +315,7 @@ func callExternalGeminiModeration(text, imageURL, context string) (bool, int, st
 	if err := json.Unmarshal([]byte(rawJSON), &parsed); err != nil {
 		return true, 0, "", false
 	}
+	log.Printf("Moderacja wykonana przez: %s (approved=%v, risk=%d)", provider, parsed.IsApproved, parsed.RiskScore)
 	return parsed.IsApproved, parsed.RiskScore, parsed.Reason, true
 }
 
@@ -274,8 +331,8 @@ func moderateHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 1. Jeśli skonfigurowano GEMINI_API_KEY, użyj modelu Google Gemini
-	if approved, score, reason, ok := callExternalGeminiModeration(req.Text, req.ImageURL, req.Context); ok {
+	// 1. Jeśli skonfigurowano Gemini lub OpenAI, użyj zewnętrznego modelu AI
+	if approved, score, reason, ok := callExternalAIModeration(req.Text, req.ImageURL, req.Context); ok {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(ModerateResponse{
 			IsApproved: approved,
@@ -353,8 +410,8 @@ func moderateHandler(w http.ResponseWriter, r *http.Request) {
 
 // --- WYSZUKIWANIE SEMANTYCZNE ---
 
-func callExternalGeminiSearch(query string, listings []ListingItem) ([]SearchResult, bool) {
-	if os.Getenv("GEMINI_API_KEY") == "" || len(listings) == 0 {
+func callExternalAISearch(query string, listings []ListingItem) ([]SearchResult, bool) {
+	if (os.Getenv("GEMINI_API_KEY") == "" && os.Getenv("OPENAI_API_KEY") == "") || len(listings) == 0 {
 		return nil, false
 	}
 
@@ -375,7 +432,7 @@ func callExternalGeminiSearch(query string, listings []ListingItem) ([]SearchRes
 		query, catalog.String(),
 	)
 
-	rawJSON, ok := askGemini(prompt, 10*time.Second)
+	rawJSON, provider, ok := askAI(prompt)
 	if !ok {
 		return nil, false
 	}
@@ -385,13 +442,13 @@ func callExternalGeminiSearch(query string, listings []ListingItem) ([]SearchRes
 		return nil, false
 	}
 
-	// Dodatkowe twarde odcięcie po stronie Go dla wyników poniżej 0.65
 	filtered := make([]SearchResult, 0)
 	for _, r := range parsed.Results {
 		if r.Score >= 0.65 {
 			filtered = append(filtered, r)
 		}
 	}
+	log.Printf("Wyszukiwanie %q obsłużone przez: %s (wyników: %d)", query, provider, len(filtered))
 	return filtered, true
 }
 
@@ -407,10 +464,10 @@ func searchHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 1. Najpierw spróbuj wyszukiwania semantycznego przez Google Gemini
-	if geminiResults, ok := callExternalGeminiSearch(req.Query, req.Listings); ok {
+	// 1. Najpierw spróbuj wyszukiwania semantycznego przez Gemini / OpenAI
+	if aiResults, ok := callExternalAISearch(req.Query, req.Listings); ok {
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(SearchResponse{Results: geminiResults})
+		json.NewEncoder(w).Encode(SearchResponse{Results: aiResults})
 		return
 	}
 
@@ -455,8 +512,12 @@ func searchHandler(w http.ResponseWriter, r *http.Request) {
 
 func healthHandler(w http.ResponseWriter, r *http.Request) {
 	hasGemini := os.Getenv("GEMINI_API_KEY") != ""
+	hasOpenAI := os.Getenv("OPENAI_API_KEY") != ""
 	w.Header().Set("Content-Type", "application/json")
-	w.Write([]byte(fmt.Sprintf(`{"status":"ok","service":"go-ai-microservice","gemini_enabled":%v}`, hasGemini)))
+	w.Write([]byte(fmt.Sprintf(
+		`{"status":"ok","service":"go-ai-microservice","gemini_enabled":%v,"openai_enabled":%v}`,
+		hasGemini, hasOpenAI,
+	)))
 }
 
 func main() {
