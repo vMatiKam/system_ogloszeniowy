@@ -338,15 +338,18 @@ func callExternalGeminiSearch(query string, listings []ListingItem) ([]SearchRes
 	}
 
 	prompt := fmt.Sprintf(
-		"Jesteś wyszukiwarką semantyczną polskiego serwisu ogłoszeniowego. "+
-			"Użytkownik szuka: %q.\n"+
-			"Wybierz z poniższej listy ogłoszenia, które pasują tematycznie lub funkcjonalnie do zapytania (uwzględnij polską odmianę, synonimy i sens, ale odrzuć nietrafione skojarzenia typu 'koło' -> 'kolor').\n"+
+		"Jesteś precyzyjną wyszukiwarką semantyczną polskiego portalu ogłoszeniowego. "+
+			"Użytkownik wpisał zapytanie: %q.\n"+
+			"Zasady wyboru ogłoszeń:\n"+
+			"1. Wybierz WYŁĄCZNIE te ogłoszenia, które bezpośrednio i sensownie odpowiadają intencji całego zapytania (uwzględnij polską fleksję i synonimy).\n"+
+			"2. NIE dopasowuj ogłoszeń na siłę po pojedynczym ogólnym słowie (np. jeśli ktoś szuka 'prezent dla fana fantasy', NIE zwracaj darmowych kabli, talerzy czy monitora tylko dlatego, że są za darmo).\n"+
+			"3. Przypisz ocenę trafności 'score' od 0.0 do 1.0 i zwróć TYLKO ogłoszenia z score >= 0.65, posortowane malejąco według score.\n\n"+
 			"Lista ogłoszeń:\n%s\n"+
-			"Zwróć JSON: {\"results\": [{\"id\": 123, \"score\": 0.95}]} posortowany od najlepiej dopasowanego. Jeśli nic nie pasuje, zwróć {\"results\": []}.",
+			"Zwróć wyłącznie czysty JSON: {\"results\": [{\"id\": 123, \"score\": 0.95}]} lub {\"results\": []} jeśli nic dobrze nie pasuje.",
 		query, catalog.String(),
 	)
 
-	rawJSON, ok := askGemini(prompt, 4*time.Second)
+	rawJSON, ok := askGemini(prompt, 5*time.Second)
 	if !ok {
 		return nil, false
 	}
@@ -355,7 +358,15 @@ func callExternalGeminiSearch(query string, listings []ListingItem) ([]SearchRes
 	if err := json.Unmarshal([]byte(rawJSON), &parsed); err != nil {
 		return nil, false
 	}
-	return parsed.Results, true
+
+	// Dodatkowe twarde odcięcie po stronie Go dla wyników poniżej 0.65
+	filtered := make([]SearchResult, 0)
+	for _, r := range parsed.Results {
+		if r.Score >= 0.65 {
+			filtered = append(filtered, r)
+		}
+	}
+	return filtered, true
 }
 
 func searchHandler(w http.ResponseWriter, r *http.Request) {

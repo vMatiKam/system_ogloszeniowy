@@ -104,6 +104,7 @@ def listing_list(request):
 
     # Wyszukiwanie semantyczne przez mikroserwis Go AI (z fallbackiem do klasycznego SQL)
     used_ai_search = False
+    ai_matched_ids = []
     if query:
         ai_matched_ids = semantic_search_with_ai(query, listings_qs)
         if ai_matched_ids is not None:
@@ -117,6 +118,10 @@ def listing_list(request):
         selected_location = Location.objects.filter(id=location_id).first()
 
     listings_list = list(listings_qs)
+    if used_ai_search and ai_matched_ids and not request.GET.get('sort'):
+        rank_map = {listing_id: idx for idx, listing_id in enumerate(ai_matched_ids)}
+        listings_list.sort(key=lambda item: rank_map.get(item.id, 9999))
+
     if selected_location:
         filtered_by_distance = []
         for item in listings_list:
