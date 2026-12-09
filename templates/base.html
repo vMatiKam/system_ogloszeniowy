@@ -73,18 +73,18 @@
                         class="btn btn-outline-info btn-sm fw-semibold"
                         data-bs-toggle="modal"
                         data-bs-target="#safetyRulesModal">
-                    🛡️ Zasady i Bezpieczeństwo
+                    🛡️ Zasady, Bezpieczeństwo i RODO
                 </button>
             </div>
         </div>
     </footer>
 
-    <!-- MODAL: Zasady i Bezpieczeństwo -->
+    <!-- MODAL: Zasady, Bezpieczeństwo i RODO -->
     <div class="modal fade" id="safetyRulesModal" tabindex="-1" aria-labelledby="safetyRulesModalLabel" aria-hidden="true">
         <div class="modal-dialog modal-lg modal-dialog-scrollable">
             <div class="modal-content border-0 shadow">
                 <div class="modal-header bg-dark text-white border-0">
-                    <h5 class="modal-title fw-bold" id="safetyRulesModalLabel">🛡️ Zasady i Bezpieczeństwo Serwisu</h5>
+                    <h5 class="modal-title fw-bold" id="safetyRulesModalLabel">🛡️ Zasady, Bezpieczeństwo i Ochrona Danych (RODO)</h5>
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Zamknij"></button>
                 </div>
 
@@ -93,8 +93,8 @@
                         <div class="card-body d-flex align-items-center gap-3 p-3">
                             <div class="fs-1">🛡️</div>
                             <div>
-                                <h6 class="fw-bold text-primary mb-1">Bezpieczne zakupy i sprzedaż lokalna</h6>
-                                <p class="text-muted small mb-0">Dbamy o to, aby każda transakcja na naszym portalu była bezpieczna. Poznaj zasady oraz mechanizmy ochrony działające w serwisie.</p>
+                                <h6 class="fw-bold text-primary mb-1">Bezpieczne zakupy i ochrona prywatności</h6>
+                                <p class="text-muted small mb-0">Dbamy zarówno o bezpieczeństwo transakcji, jak i zgodność przetwarzania danych z Rozporządzeniem Parlamentu Europejskiego i Rady (UE) 2016/679 (RODO).</p>
                             </div>
                         </div>
                     </div>
@@ -106,6 +106,21 @@
                                 <div>
                                     <h6 class="fw-bold mb-1 text-dark">Automatyczna moderacja AI w czasie rzeczywistym</h6>
                                     <p class="small text-muted mb-0">Mikroserwis AI analizuje treści ogłoszeń, wiadomości prywatne oraz załączane zdjęcia. Automatycznie blokujemy próby wyłudzeń (np. podejrzane linki, wyłudzenia BLIK), spam oraz obraźliwe treści.</p>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="card border-0 shadow-sm">
+                            <div class="card-body d-flex gap-3">
+                                <div class="fs-3">🔒</div>
+                                <div>
+                                    <h6 class="fw-bold mb-1 text-dark">Ochrona danych osobowych (RODO)</h6>
+                                    <ul class="small text-muted mb-0 ps-3">
+                                        <li><strong>Minimalizacja i celowość danych:</strong> Przetwarzamy wyłącznie dane niezbędne do obsługi konta i publikacji ogłoszeń (login, e-mail, opcjonalnie miejscowość i numer telefonu).</li>
+                                        <li><strong>Bezpieczeństwo techniczne:</strong> Hasła użytkowników są kryptograficznie haszowane (algorytm PBKDF2), komunikacja odbywa się wyłącznie szyfrowanym protokołem HTTPS (TLS), a formularze chronione są tokenami CSRF.</li>
+                                        <li><strong>Prywatność w analizie AI:</strong> Mikroserwis moderacji analizuje treści w sposób bezstanowy (nie przechowuje historii wiadomości ani danych osobowych w pamięci trwałej).</li>
+                                        <li><strong>Prawa użytkownika:</strong> Każdy użytkownik ma prawo wglądu do swoich danych, ich edycji w panelu <em>Moje konto</em>, wycofania zgody na powiadomienia e-mail oraz żądania trwałego usunięcia konta i powiązanych treści.</li>
+                                    </ul>
                                 </div>
                             </div>
                         </div>
