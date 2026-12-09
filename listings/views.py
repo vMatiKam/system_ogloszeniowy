@@ -53,13 +53,13 @@ def listing_list(request):
 
     if 'location_id' in request.GET:
         location_id = request.GET.get('location_id', '')
-        radius_str = request.GET.get('radius', '0')
+        radius_str = request.GET.get('radius', '-1')
     elif not clear_filters and user_profile_location_id:
         location_id = str(user_profile_location_id)
-        radius_str = '15'
+        radius_str = '-1'
     else:
         location_id = ''
-        radius_str = '0'
+        radius_str = '-1'
 
     try:
         per_page = int(request.GET.get('per_page', 10))
@@ -71,7 +71,7 @@ def listing_list(request):
     try:
         radius_km = int(radius_str)
     except ValueError:
-        radius_km = 0
+        radius_km = -1
 
     selected_category = None
     if category_slug:
