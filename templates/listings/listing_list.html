@@ -33,6 +33,7 @@
                     <option value="30" {% if radius_km == 30 %}selected{% endif %}>+ 30 km</option>
                     <option value="50" {% if radius_km == 50 %}selected{% endif %}>+ 50 km</option>
                     <option value="100" {% if radius_km == 100 %}selected{% endif %}>+ 100 km</option>
+                    <option value="-1" {% if radius_km == -1 %}selected{% endif %}>Bez limitu</option>
                 </select>
             </div>
 
@@ -129,7 +130,13 @@
                     <small class="text-muted fs-6">({{ page_obj.paginator.count }})</small>
                 </h2>
                 {% if selected_location %}
-                    <small class="text-primary">W promieniu {{ radius_km }} km od: <strong>{{ selected_location.name }}</strong></small>
+                    <small class="text-primary">
+                        {% if radius_km == -1 %}
+                            Cała Polska • odległość liczona od: <strong>{{ selected_location.name }}</strong> (bez limitu)
+                        {% else %}
+                            W promieniu {{ radius_km }} km od: <strong>{{ selected_location.name }}</strong>
+                        {% endif %}
+                    </small>
                 {% endif %}
             </div>
 
@@ -139,7 +146,7 @@
                     {% if query %}<input type="hidden" name="q" value="{{ query }}">{% endif %}
                     {% if selected_category %}<input type="hidden" name="category" value="{{ selected_category.slug }}">{% endif %}
                     {% if location_id %}<input type="hidden" name="location_id" value="{{ location_id }}">{% endif %}
-                    {% if radius_km %}<input type="hidden" name="radius" value="{{ radius_km }}">{% endif %}
+                    {% if radius_km is not None %}<input type="hidden" name="radius" value="{{ radius_km }}">{% endif %}
                     {% if condition %}<input type="hidden" name="condition" value="{{ condition }}">{% endif %}
                     {% if price_min %}<input type="hidden" name="price_min" value="{{ price_min }}">{% endif %}
                     {% if price_max %}<input type="hidden" name="price_max" value="{{ price_max }}">{% endif %}
