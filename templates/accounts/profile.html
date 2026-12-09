@@ -145,8 +145,7 @@
         </div>
 
         <!-- SEKCJA: 10 OSTATNIO PRZEGLĄDANYCH OGŁOSZEŃ -->
-        <!-- SEKCJA: 10 OSTATNIO PRZEGLĄDANYCH OGŁOSZEŃ -->
-        <div class="card shadow-sm border-0">
+        <div class="card shadow-sm border-0 mb-4">
             <div class="card-body p-4">
                 <h5 class="card-title fw-bold mb-3">🕒 Ostatnio przeglądane ogłoszenia</h5>
                 {% if recently_viewed %}
@@ -165,6 +164,62 @@
                     <p class="text-muted mb-0">Nie przeglądałeś jeszcze żadnych ogłoszeń w tej sesji.</p>
                 {% endif %}
             </div>
+        </div>
+
+        <!-- SEKCJA: STREFA ZAGROŻENIA / USUWANIE KONTA (RODO) -->
+        <div class="card border-danger border-opacity-50 shadow-sm">
+            <div class="card-body p-4 d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3">
+                <div>
+                    <h6 class="fw-bold text-danger mb-1">⚠️ Strefa zagrożenia (RODO – prawo do usunięcia danych)</h6>
+                    <p class="text-muted small mb-0">
+                        Trwałe usunięcie konta spowoduje bezpowrotne skasowanie Twojego profilu, aktywnych ogłoszeń, wiadomości oraz zapisanych ulubionych.
+                    </p>
+                </div>
+                <div class="flex-shrink-0">
+                    <button type="button"
+                            class="btn btn-outline-danger btn-sm fw-semibold"
+                            data-bs-toggle="modal"
+                            data-bs-target="#deleteAccountModal">
+                        🗑️ Usuń konto
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- MODAL POTWIERDZENIA USUNIĘCIA KONTA -->
+<div class="modal fade" id="deleteAccountModal" tabindex="-1" aria-labelledby="deleteAccountModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow">
+            <div class="modal-header bg-danger text-white border-0">
+                <h5 class="modal-title fw-bold" id="deleteAccountModalLabel">⚠️ Potwierdź usunięcie konta</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Zamknij"></button>
+            </div>
+            <form method="POST" action="{% url 'delete_account' %}">
+                {% csrf_token %}
+                <div class="modal-body p-4">
+                    <p class="mb-3">
+                        Czy na pewno chcesz trwale usunąć swoje konto <strong>{{ user.username }}</strong>?
+                        Operacja ta jest <strong>nieodwracalna</strong> — wszystkie Twoje ogłoszenia, komentarze i wiadomości zostaną usunięte z bazy danych.
+                    </p>
+                    <div class="mb-2">
+                        <label for="confirm_password" class="form-label fw-semibold small">
+                            Wpisz swoje obecne hasło, aby potwierdzić:
+                        </label>
+                        <input type="password"
+                               class="form-control"
+                               id="confirm_password"
+                               name="confirm_password"
+                               placeholder="Twoje hasło..."
+                               required>
+                    </div>
+                </div>
+                <div class="modal-footer border-0 bg-light">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Anuluj</button>
+                    <button type="submit" class="btn btn-danger fw-semibold">Tak, trwale usuń moje konto</button>
+                </div>
+            </form>
         </div>
     </div>
 </div>

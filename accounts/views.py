@@ -1,6 +1,7 @@
 import uuid
 from django.shortcuts import render, redirect
 from django.contrib import messages
+from django.contrib.auth import logout
 from django.contrib.auth.decorators import login_required
 from django.core.mail import send_mail
 from django.conf import settings
@@ -94,3 +95,20 @@ def profile_view(request):
         'recently_viewed': recently_viewed,
     }
     return render(request, 'accounts/profile.html', context)
+
+
+@login_required
+def delete_account_view(request):
+    if request.method == 'POST':
+        password = request.POST.get('confirm_password', '')
+        if not request.user.check_password(password):
+            messages.error(request, 'Nieprawidłowe hasło. Konto nie zostało usunięte.')
+            return redirect('profile')
+
+        user = request.user
+        logout(request)
+        user.delete()
+        messages.success(request, 'Twoje konto oraz powiązane dane zostały trwale usunięte zgodnie z RODO.')
+        return redirect('listing_list')
+
+    return redirect('profile')
