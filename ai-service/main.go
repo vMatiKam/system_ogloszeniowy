@@ -50,7 +50,7 @@ type SearchResponse struct {
 	Results []SearchResult `json:"results"`
 }
 
-// --- SŁOWNIK SEMANTYCZNY (SYNONIMY I KONTEKST PO POLSKU) ---
+// --- SŁOWNIK SEMANTYCZNY (FALLBACK LOKALNY W GO) ---
 
 var semanticGroups = [][]string{
 	{"samochod", "auto", "pojazd", "osobowy", "sedan", "kombi", "suv", "hatchback", "skoda", "toyota", "audi", "vw"},
@@ -99,18 +99,13 @@ func tokenize(s string) []string {
 	return tokens
 }
 
-// stemMatch sprawdza, czy dwa słowa są tym samym wyrazem lub mają wspólny rdzeń (fleksja polska),
-// ale blokuje fałszywe dopasowania typu "kolo" -> "kolor" czy "dom" -> "domofon".
 func stemMatch(docWord, queryTerm string) bool {
 	if docWord == queryTerm {
 		return true
 	}
-	// Dla krótkich słów (<= 4 znaki, np. "kolo", "auto", "stol") wymagamy dokładnego słowa
-	// lub typowej polskiej końcówki fleksyjnej (1-2 znaki, bez spółgłoski zmieniającej znaczenie jak "r" w "kolor")
 	if len(queryTerm) <= 4 {
 		if strings.HasPrefix(docWord, queryTerm) && len(docWord)-len(queryTerm) <= 2 {
 			suffix := docWord[len(queryTerm):]
-			// Wykluczamy zmianę rdzenia typu kolo -> kolor / kolory
 			if queryTerm == "kolo" && strings.HasPrefix(suffix, "r") {
 				return false
 			}
@@ -119,7 +114,6 @@ func stemMatch(docWord, queryTerm string) bool {
 		return false
 	}
 
-	// Dla dłuższych słów (>= 5 znaków) porównujemy rdzeń (pierwsze N-2 znaki, min. 5)
 	stemLen := len(queryTerm) - 2
 	if stemLen < 5 {
 		stemLen = 5
@@ -164,32 +158,33 @@ func expandWithSynonyms(tokens []string) map[string]float64 {
 	return weights
 }
 
-// --- MODERACJA AI (ZEWNETRZNE LLM API LUB ANALIZA WSPOLBIEZNA W GO) ---
+// --- POMOCNICZA FUNKCJA WYWOŁANIA GEMINI API ---
 
-func callExternalGeminiModeration(text, imageURL string) (bool, int, string, bool) {
+func askGemini(prompt string, timeout time.Duration) (string, bool) {
 	apiKey := os.Getenv("GEMINI_API_KEY")
 	if apiKey == "" {
-		return true, 0, "", false
+		return "", false
 	}
-
-	prompt := fmt.Sprintf(
-		"Oceń treść z serwisu ogłoszeniowego pod kątem spamu, oszustw (phishing, BLIK, wyłudzenia), wulgaryzmów lub treści nieodpowiednich (NSFW). "+
-			"Tekst: %q, URL obrazu: %q. Odpowiedz WYŁĄCZNIE czystym JSON-em: {\"is_approved\": true/false, \"risk_score\": 0-100, \"reason\": \"krótki powód po polsku\"}",
-		text, imageURL,
-	)
 
 	payload := map[string]interface{}{
 		"contents": []map[string]interface{}{
 			{"parts": []map[string]string{{"text": prompt}}},
 		},
+		"generationConfig": map[string]interface{}{
+			"temperature":      0.1,
+			"responseMimeType": "application/json",
+		},
 	}
 	bodyBytes, _ := json.Marshal(payload)
 
-	url := "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=" + apiKey
-	client := &http.Client{Timeout: 6 * time.Second}
+	url := "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + apiKey
+	client := &http.Client{Timeout: timeout}
 	resp, err := client.Post(url, "application/json", bytes.NewBuffer(bodyBytes))
 	if err != nil || resp.StatusCode != 200 {
-		return true, 0, "", false
+		if resp != nil {
+			resp.Body.Close()
+		}
+		return "", false
 	}
 	defer resp.Body.Close()
 
@@ -204,17 +199,38 @@ func callExternalGeminiModeration(text, imageURL string) (bool, int, string, boo
 		} `json:"candidates"`
 	}
 	if err := json.Unmarshal(rawResp, &geminiOut); err != nil || len(geminiOut.Candidates) == 0 {
-		return true, 0, "", false
+		return "", false
 	}
 
-	rawJSON := geminiOut.Candidates[0].Content.Parts[0].Text
-	rawJSON = strings.TrimSpace(rawJSON)
+	rawJSON := strings.TrimSpace(geminiOut.Candidates[0].Content.Parts[0].Text)
 	rawJSON = strings.TrimPrefix(rawJSON, "```json")
 	rawJSON = strings.TrimPrefix(rawJSON, "```")
 	rawJSON = strings.TrimSuffix(rawJSON, "```")
+	return strings.TrimSpace(rawJSON), true
+}
+
+// --- MODERACJA AI ---
+
+func callExternalGeminiModeration(text, imageURL, context string) (bool, int, string, bool) {
+	if strings.TrimSpace(text) == "" {
+		return true, 0, "", false
+	}
+
+	prompt := fmt.Sprintf(
+		"Jesteś moderatorem polskiego portalu ogłoszeniowego (kontekst: %s). "+
+			"Oceń treść pod kątem spamu, oszustw (phishing, kod BLIK, fałszywa wysyłka, wyłudzenia danych karty), wulgaryzmów, mowy nienawiści oraz treści nielegalnych. "+
+			"Tekst: %q. URL obrazu: %q. "+
+			"Zwróć JSON: {\"is_approved\": true/false, \"risk_score\": 0-100, \"reason\": \"krótkie uzasadnienie po polsku\"}",
+		context, text, imageURL,
+	)
+
+	rawJSON, ok := askGemini(prompt, 5*time.Second)
+	if !ok {
+		return true, 0, "", false
+	}
 
 	var parsed ModerateResponse
-	if err := json.Unmarshal([]byte(strings.TrimSpace(rawJSON)), &parsed); err != nil {
+	if err := json.Unmarshal([]byte(rawJSON), &parsed); err != nil {
 		return true, 0, "", false
 	}
 	return parsed.IsApproved, parsed.RiskScore, parsed.Reason, true
@@ -232,8 +248,8 @@ func moderateHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 1. Jeśli skonfigurowano GEMINI_API_KEY, użyj prawdziwego modelu AI
-	if approved, score, reason, ok := callExternalGeminiModeration(req.Text, req.ImageURL); ok {
+	// 1. Jeśli skonfigurowano GEMINI_API_KEY, użyj modelu Google Gemini
+	if approved, score, reason, ok := callExternalGeminiModeration(req.Text, req.ImageURL, req.Context); ok {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(ModerateResponse{
 			IsApproved: approved,
@@ -243,7 +259,7 @@ func moderateHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 2. W przeciwnym razie uruchom równoległą analizę w Goroutines (tekst + weryfikacja obrazu)
+	// 2. Fallback: równoległa analiza w Goroutines w Go
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	riskScore := 5
@@ -296,7 +312,7 @@ func moderateHandler(w http.ResponseWriter, r *http.Request) {
 	wg.Wait()
 
 	isApproved := riskScore < 70
-	finalReason := "Treść zweryfikowana pozytywnie przez mikroserwis Go AI."
+	finalReason := "Treść zweryfikowana pozytywnie."
 	if len(reasons) > 0 {
 		finalReason = strings.Join(reasons, "; ")
 	}
@@ -311,6 +327,37 @@ func moderateHandler(w http.ResponseWriter, r *http.Request) {
 
 // --- WYSZUKIWANIE SEMANTYCZNE ---
 
+func callExternalGeminiSearch(query string, listings []ListingItem) ([]SearchResult, bool) {
+	if os.Getenv("GEMINI_API_KEY") == "" || len(listings) == 0 {
+		return nil, false
+	}
+
+	var catalog strings.Builder
+	for _, item := range listings {
+		catalog.WriteString(fmt.Sprintf("- ID:%d | Kategoria:%s | Tytuł:%s | Opis:%s\n", item.ID, item.Category, item.Title, item.Description))
+	}
+
+	prompt := fmt.Sprintf(
+		"Jesteś wyszukiwarką semantyczną polskiego serwisu ogłoszeniowego. "+
+			"Użytkownik szuka: %q.\n"+
+			"Wybierz z poniższej listy ogłoszenia, które pasują tematycznie lub funkcjonalnie do zapytania (uwzględnij polską odmianę, synonimy i sens, ale odrzuć nietrafione skojarzenia typu 'koło' -> 'kolor').\n"+
+			"Lista ogłoszeń:\n%s\n"+
+			"Zwróć JSON: {\"results\": [{\"id\": 123, \"score\": 0.95}]} posortowany od najlepiej dopasowanego. Jeśli nic nie pasuje, zwróć {\"results\": []}.",
+		query, catalog.String(),
+	)
+
+	rawJSON, ok := askGemini(prompt, 4*time.Second)
+	if !ok {
+		return nil, false
+	}
+
+	var parsed SearchResponse
+	if err := json.Unmarshal([]byte(rawJSON), &parsed); err != nil {
+		return nil, false
+	}
+	return parsed.Results, true
+}
+
 func searchHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -323,6 +370,14 @@ func searchHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// 1. Najpierw spróbuj wyszukiwania semantycznego przez Google Gemini
+	if geminiResults, ok := callExternalGeminiSearch(req.Query, req.Listings); ok {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(SearchResponse{Results: geminiResults})
+		return
+	}
+
+	// 2. Fallback: lokalny silnik tokenizacji i słownika synonimów w Go
 	queryTokens := tokenize(req.Query)
 	expandedQuery := expandWithSynonyms(queryTokens)
 
@@ -362,8 +417,9 @@ func searchHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func healthHandler(w http.ResponseWriter, r *http.Request) {
+	hasGemini := os.Getenv("GEMINI_API_KEY") != ""
 	w.Header().Set("Content-Type", "application/json")
-	w.Write([]byte(`{"status":"ok","service":"go-ai-microservice"}`))
+	w.Write([]byte(fmt.Sprintf(`{"status":"ok","service":"go-ai-microservice","gemini_enabled":%v}`, hasGemini)))
 }
 
 func main() {
