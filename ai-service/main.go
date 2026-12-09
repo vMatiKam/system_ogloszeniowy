@@ -166,7 +166,7 @@ func expandWithSynonyms(tokens []string) map[string]float64 {
 	return weights
 }
 
-// --- WYWOŁANIA ZEWNĘTRZNYCH MODELI AI (GEMINI + OPENROUTER) ---
+// --- WYWOŁANIA ZEWNĘTRZNYCH MODELI AI (GEMINI + OPENAI) ---
 
 func cleanJSONMarkdown(raw string) string {
 	s := strings.TrimSpace(raw)
@@ -182,11 +182,6 @@ func askGemini(prompt string, timeout time.Duration) (string, bool) {
 		return "", false
 	}
 
-	geminiModels := []string{
-		"gemini-3.5-flash-lite",
-		"gemini-2.5-flash",
-	}
-
 	payload := map[string]interface{}{
 		"contents": []map[string]interface{}{
 			{"parts": []map[string]string{{"text": prompt}}},
@@ -198,49 +193,36 @@ func askGemini(prompt string, timeout time.Duration) (string, bool) {
 	}
 	bodyBytes, _ := json.Marshal(payload)
 
-	perModelTimeout := timeout / time.Duration(len(geminiModels))
-	if perModelTimeout < 5*time.Second {
-		perModelTimeout = 5 * time.Second
+	endpoint := "https://" + "generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=" + apiKey
+	client := &http.Client{Timeout: timeout}
+	resp, err := client.Post(endpoint, "application/json", bytes.NewBuffer(bodyBytes))
+	if err != nil {
+		log.Printf("Gemini HTTP error: %v", err)
+		return "", false
 	}
-	client := &http.Client{Timeout: perModelTimeout}
+	defer resp.Body.Close()
 
-	for _, model := range geminiModels {
-		endpoint := "https://" + "[generativelanguage.googleapis.com/v1beta/models/](https://generativelanguage.googleapis.com/v1beta/models/)" + model + ":generateContent?key=" + apiKey
-		resp, err := client.Post(endpoint, "application/json", bytes.NewBuffer(bodyBytes))
-		if err != nil {
-			log.Printf("Gemini (%s) HTTP error: %v", model, err)
-			continue
-		}
-
-		rawResp, _ := io.ReadAll(resp.Body)
-		resp.Body.Close()
-
-		if resp.StatusCode != 200 {
-			log.Printf("Gemini (%s) non-200 status=%d body=%s", model, resp.StatusCode, string(rawResp))
-			continue
-		}
-
-		var geminiOut struct {
-			Candidates []struct {
-				Content struct {
-					Parts []struct {
-						Text string `json:"text"`
-					} `json:"parts"`
-				} `json:"content"`
-			} `json:"candidates"`
-		}
-		if err := json.Unmarshal(rawResp, &geminiOut); err != nil || len(geminiOut.Candidates) == 0 {
-			log.Printf("Gemini (%s) JSON parse error: %v", model, err)
-			continue
-		}
-
-		text := cleanJSONMarkdown(geminiOut.Candidates[0].Content.Parts[0].Text)
-		if text != "" {
-			return text, true
-		}
+	rawResp, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != 200 {
+		log.Printf("Gemini non-200 status=%d body=%s", resp.StatusCode, string(rawResp))
+		return "", false
 	}
 
-	return "", false
+	var geminiOut struct {
+		Candidates []struct {
+			Content struct {
+				Parts []struct {
+					Text string `json:"text"`
+				} `json:"parts"`
+			} `json:"content"`
+		} `json:"candidates"`
+	}
+	if err := json.Unmarshal(rawResp, &geminiOut); err != nil || len(geminiOut.Candidates) == 0 {
+		log.Printf("Gemini JSON parse error: %v", err)
+		return "", false
+	}
+
+	return cleanJSONMarkdown(geminiOut.Candidates[0].Content.Parts[0].Text), true
 }
 
 func getFreeOpenRouterModels() []string {
@@ -264,16 +246,10 @@ func getFreeOpenRouterModels() []string {
 		return []string{"openrouter/free"}
 	}
 
-	trustedPrefixes := []string{"google/", "meta-llama/", "mistralai/", "qwen/", "deepseek/", "nvidia/"}
 	var free []string
 	for _, m := range modelsResp.Data {
 		if m.Pricing.Prompt == "0" && m.Pricing.Completion == "0" && strings.HasSuffix(m.ID, ":free") {
-			for _, prefix := range trustedPrefixes {
-				if strings.HasPrefix(m.ID, prefix) {
-					free = append(free, m.ID)
-					break
-				}
-			}
+			free = append(free, m.ID)
 			if len(free) >= 3 {
 				break
 			}
@@ -317,7 +293,7 @@ func askOpenAI(prompt string, timeout time.Duration) (string, bool) {
 		}
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer "+apiKey)
-		req.Header.Set("HTTP-Referer", "[https://system-ogloszeniowy.onrender.com](https://system-ogloszeniowy.onrender.com)")
+		req.Header.Set("HTTP-Referer", "https://system-ogloszeniowy.onrender.com")
 		req.Header.Set("X-Title", "System Ogloszeniowy AI")
 
 		resp, err := client.Do(req)
@@ -406,7 +382,7 @@ func moderateHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 1. Jeśli skonfigurowano Gemini lub OpenRouter, użyj zewnętrznego modelu AI
+	// 1. Jeśli skonfigurowano Gemini lub OpenAI, użyj zewnętrznego modelu AI
 	if approved, score, reason, ok := callExternalAIModeration(req.Text, req.ImageURL, req.Context); ok {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(ModerateResponse{
@@ -539,7 +515,7 @@ func searchHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 1. Najpierw spróbuj wyszukiwania semantycznego przez Gemini / OpenRouter
+	// 1. Najpierw spróbuj wyszukiwania semantycznego przez Gemini / OpenAI
 	if aiResults, ok := callExternalAISearch(req.Query, req.Listings); ok {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(SearchResponse{Results: aiResults})
