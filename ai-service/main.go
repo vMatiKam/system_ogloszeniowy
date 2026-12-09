@@ -232,19 +232,16 @@ func askOpenAI(prompt string, timeout time.Duration) (string, bool) {
 	}
 
 	payload := map[string]interface{}{
-		"model":       "gpt-4o-mini",
+		"model":       "openrouter/free",
 		"temperature": 0.1,
-		"response_format": map[string]string{
-			"type": "json_object",
-		},
 		"messages": []map[string]string{
-			{"role": "system", "content": "Odpowiadasz wyłącznie poprawnym obiektem JSON zgodnym ze schematem z polecenia."},
+			{"role": "system", "content": "Odpowiadasz wyłącznie poprawnym obiektem JSON zgodnym ze schematem z polecenia. Nie dodawaj żadnego tekstu poza JSON."},
 			{"role": "user", "content": prompt},
 		},
 	}
 	bodyBytes, _ := json.Marshal(payload)
 
-	endpoint := "https://" + "api.openai.com/v1/chat/completions"
+	endpoint := "https://" + "openrouter.ai/api/v1/chat/completions"
 	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewBuffer(bodyBytes))
 	if err != nil {
 		return "", false
@@ -255,14 +252,14 @@ func askOpenAI(prompt string, timeout time.Duration) (string, bool) {
 	client := &http.Client{Timeout: timeout}
 	resp, err := client.Do(req)
 	if err != nil {
-		log.Printf("OpenAI HTTP error: %v", err)
+		log.Printf("OpenRouter HTTP error: %v", err)
 		return "", false
 	}
 	defer resp.Body.Close()
 
 	rawResp, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != 200 {
-		log.Printf("OpenAI non-200 status=%d body=%s", resp.StatusCode, string(rawResp))
+		log.Printf("OpenRouter non-200 status=%d body=%s", resp.StatusCode, string(rawResp))
 		return "", false
 	}
 
@@ -274,7 +271,7 @@ func askOpenAI(prompt string, timeout time.Duration) (string, bool) {
 		} `json:"choices"`
 	}
 	if err := json.Unmarshal(rawResp, &openAIOut); err != nil || len(openAIOut.Choices) == 0 {
-		log.Printf("OpenAI JSON parse error: %v", err)
+		log.Printf("OpenRouter JSON parse error: %v", err)
 		return "", false
 	}
 
