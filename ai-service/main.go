@@ -69,6 +69,14 @@ var semanticGroups = [][]string{
 	{"bilet", "bilety", "wejsciowka", "karnet", "voucher", "wydarzenie", "teatr", "kino", "mecz"},
 }
 
+var polishStopWords = map[string]bool{
+	"dla": true, "do": true, "na": true, "od": true, "po": true,
+	"za": true, "ze": true, "we": true, "lub": true, "czy": true,
+	"jak": true, "tak": true, "nie": true, "jest": true, "oraz": true,
+	"przez": true, "przy": true, "bez": true, "pod": true, "nad": true,
+	"ten": true, "ta": true, "to": true, "tym": true, "tej": true,
+}
+
 func normalizePolish(s string) string {
 	s = strings.ToLower(s)
 	replacer := strings.NewReplacer(
@@ -92,7 +100,7 @@ func tokenize(s string) []string {
 	raw := strings.Fields(norm)
 	var tokens []string
 	for _, t := range raw {
-		if len(t) >= 2 {
+		if len(t) >= 2 && !polishStopWords[t] {
 			tokens = append(tokens, t)
 		}
 	}
@@ -173,9 +181,6 @@ func askGemini(prompt string, timeout time.Duration) (string, bool) {
 		"generationConfig": map[string]interface{}{
 			"temperature":      0.1,
 			"responseMimeType": "application/json",
-			"thinkingConfig": map[string]interface{}{
-				"thinkingBudget": 0,
-			},
 		},
 	}
 	bodyBytes, _ := json.Marshal(payload)
@@ -183,15 +188,18 @@ func askGemini(prompt string, timeout time.Duration) (string, bool) {
 	url := "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + apiKey
 	client := &http.Client{Timeout: timeout}
 	resp, err := client.Post(url, "application/json", bytes.NewBuffer(bodyBytes))
-	if err != nil || resp.StatusCode != 200 {
-		if resp != nil {
-			resp.Body.Close()
-		}
+	if err != nil {
+		log.Printf("Gemini HTTP error: %v", err)
 		return "", false
 	}
 	defer resp.Body.Close()
 
 	rawResp, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != 200 {
+		log.Printf("Gemini API non-200 status=%d body=%s", resp.StatusCode, string(rawResp))
+		return "", false
+	}
+
 	var geminiOut struct {
 		Candidates []struct {
 			Content struct {
@@ -202,6 +210,7 @@ func askGemini(prompt string, timeout time.Duration) (string, bool) {
 		} `json:"candidates"`
 	}
 	if err := json.Unmarshal(rawResp, &geminiOut); err != nil || len(geminiOut.Candidates) == 0 {
+		log.Printf("Gemini JSON parse error: %v", err)
 		return "", false
 	}
 
