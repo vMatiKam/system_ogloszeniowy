@@ -45,6 +45,7 @@ def listing_list(request):
     condition = request.GET.get('condition', '')
     price_min = request.GET.get('price_min', '')
     price_max = request.GET.get('price_max', '')
+    free_only = request.GET.get('free_only') == '1'
     sort_by = request.GET.get('sort', '-created_at')
 
     user_profile_location_id = None
@@ -82,17 +83,20 @@ def listing_list(request):
     if condition:
         listings_qs = listings_qs.filter(condition=condition)
 
-    if price_min:
-        try:
-            listings_qs = listings_qs.filter(price__gte=float(price_min))
-        except ValueError:
-            pass
+    if free_only:
+        listings_qs = listings_qs.filter(Q(price=0) | Q(price__isnull=True))
+    else:
+        if price_min:
+            try:
+                listings_qs = listings_qs.filter(price__gte=float(price_min))
+            except ValueError:
+                pass
 
-    if price_max:
-        try:
-            listings_qs = listings_qs.filter(price__lte=float(price_max))
-        except ValueError:
-            pass
+        if price_max:
+            try:
+                listings_qs = listings_qs.filter(price__lte=float(price_max))
+            except ValueError:
+                pass
 
     allowed_sorts = ['created_at', '-created_at', 'price', '-price']
     if sort_by in allowed_sorts:
@@ -155,6 +159,7 @@ def listing_list(request):
         'condition': condition,
         'price_min': price_min,
         'price_max': price_max,
+        'free_only': free_only,
         'sort_by': sort_by,
         'user_favorite_ids': user_favorite_ids,
     }

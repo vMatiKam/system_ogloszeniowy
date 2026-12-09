@@ -39,9 +39,15 @@
 
             <div class="mb-3">
                 <label class="form-label small fw-bold">Cena (zł)</label>
-                <div class="d-flex gap-2">
+                <div class="d-flex gap-2 mb-2">
                     <input type="number" name="price_min" value="{{ price_min }}" class="form-control form-control-sm" placeholder="Od">
                     <input type="number" name="price_max" value="{{ price_max }}" class="form-control form-control-sm" placeholder="Do">
+                </div>
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" name="free_only" value="1" id="freeOnlyCheck" {% if free_only %}checked{% endif %}>
+                    <label class="form-check-label small fw-semibold text-success" for="freeOnlyCheck">
+                        Tylko bezpłatne
+                    </label>
                 </div>
             </div>
 
@@ -150,6 +156,7 @@
                     {% if condition %}<input type="hidden" name="condition" value="{{ condition }}">{% endif %}
                     {% if price_min %}<input type="hidden" name="price_min" value="{{ price_min }}">{% endif %}
                     {% if price_max %}<input type="hidden" name="price_max" value="{{ price_max }}">{% endif %}
+                    {% if free_only %}<input type="hidden" name="free_only" value="1">{% endif %}
                     {% if sort_by %}<input type="hidden" name="sort" value="{{ sort_by }}">{% endif %}
 
                     <label class="small text-muted text-nowrap">Na stronę:</label>
