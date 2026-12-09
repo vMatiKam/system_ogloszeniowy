@@ -14,6 +14,9 @@ from .models import Listing, ListingImage, Category, PrivateMessage, ListingComm
 from .forms import ListingForm, MessageForm, ListingCommentForm
 from .moderation import analyze_text_content, analyze_content_with_ai, semantic_search_with_ai
 
+from django.db.models import Q, Count, Value, DecimalField
+from django.db.models.functions import Coalesce
+
 
 def haversine_km(lat1, lon1, lat2, lon2):
     """Oblicza odległość w kilometrach między dwoma punktami GPS."""
@@ -98,8 +101,14 @@ def listing_list(request):
             except ValueError:
                 pass
 
-    allowed_sorts = ['created_at', '-created_at', 'price', '-price']
-    if sort_by in allowed_sorts:
+    listings_qs = listings_qs.annotate(
+        effective_price=Coalesce('price', Value(0), output_field=DecimalField(max_digits=10, decimal_places=2))
+    )
+    if sort_by == 'price':
+        listings_qs = listings_qs.order_by('effective_price', '-created_at')
+    elif sort_by == '-price':
+        listings_qs = listings_qs.order_by('-effective_price', '-created_at')
+    elif sort_by in ['created_at', '-created_at']:
         listings_qs = listings_qs.order_by(sort_by)
 
     # Wyszukiwanie semantyczne przez mikroserwis Go AI (z fallbackiem do klasycznego SQL)
