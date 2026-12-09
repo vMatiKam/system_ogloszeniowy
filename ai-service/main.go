@@ -185,40 +185,57 @@ func askGemini(prompt string, timeout time.Duration) (string, bool) {
 	}
 	bodyBytes, _ := json.Marshal(payload)
 
-	url := "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=" + apiKey
+	models := []string{
+		"gemini-3.5-flash-lite",
+		"gemini-3.5-flash",
+		"gemini-2.5-flash-lite",
+	}
+
 	client := &http.Client{Timeout: timeout}
-	resp, err := client.Post(url, "application/json", bytes.NewBuffer(bodyBytes))
-	if err != nil {
-		log.Printf("Gemini HTTP error: %v", err)
-		return "", false
-	}
-	defer resp.Body.Close()
 
-	rawResp, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != 200 {
-		log.Printf("Gemini API non-200 status=%d body=%s", resp.StatusCode, string(rawResp))
-		return "", false
+	for _, model := range models {
+		url := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s", model, apiKey)
+		resp, err := client.Post(url, "application/json", bytes.NewBuffer(bodyBytes))
+		if err != nil {
+			log.Printf("Gemini (%s) HTTP error: %v", model, err)
+			continue
+		}
+
+		rawResp, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+
+		if resp.StatusCode != 200 {
+			log.Printf("Gemini (%s) non-200 status=%d body=%s", model, resp.StatusCode, string(rawResp))
+			// Przy chwilowym przeciążeniu (503) lub limicie (429) próbujemy kolejny model
+			if resp.StatusCode == 503 || resp.StatusCode == 429 || resp.StatusCode == 404 {
+				time.Sleep(300 * time.Millisecond)
+				continue
+			}
+			return "", false
+		}
+
+		var geminiOut struct {
+			Candidates []struct {
+				Content struct {
+					Parts []struct {
+						Text string `json:"text"`
+					} `json:"parts"`
+				} `json:"content"`
+			} `json:"candidates"`
+		}
+		if err := json.Unmarshal(rawResp, &geminiOut); err != nil || len(geminiOut.Candidates) == 0 {
+			log.Printf("Gemini (%s) JSON parse error: %v", model, err)
+			continue
+		}
+
+		rawJSON := strings.TrimSpace(geminiOut.Candidates[0].Content.Parts[0].Text)
+		rawJSON = strings.TrimPrefix(rawJSON, "```json")
+		rawJSON = strings.TrimPrefix(rawJSON, "```")
+		rawJSON = strings.TrimSuffix(rawJSON, "```")
+		return strings.TrimSpace(rawJSON), true
 	}
 
-	var geminiOut struct {
-		Candidates []struct {
-			Content struct {
-				Parts []struct {
-					Text string `json:"text"`
-				} `json:"parts"`
-			} `json:"content"`
-		} `json:"candidates"`
-	}
-	if err := json.Unmarshal(rawResp, &geminiOut); err != nil || len(geminiOut.Candidates) == 0 {
-		log.Printf("Gemini JSON parse error: %v", err)
-		return "", false
-	}
-
-	rawJSON := strings.TrimSpace(geminiOut.Candidates[0].Content.Parts[0].Text)
-	rawJSON = strings.TrimPrefix(rawJSON, "```json")
-	rawJSON = strings.TrimPrefix(rawJSON, "```")
-	rawJSON = strings.TrimSuffix(rawJSON, "```")
-	return strings.TrimSpace(rawJSON), true
+	return "", false
 }
 
 // --- MODERACJA AI ---
