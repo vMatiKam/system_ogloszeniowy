@@ -63,7 +63,7 @@ var semanticGroups = [][]string{
 	{"ubranie", "odziez", "kurtka", "bluza", "spodnie", "buty", "obuwie", "sneakersy", "sukienka", "plaszcz", "garnitur"},
 	{"meble", "szafa", "biurko", "stol", "lozko", "regal", "komoda", "lustro", "lampa"},
 	{"praca", "zlecenie", "usluga", "pomoc", "korepetycje", "naprawa", "serwis", "remont"},
-	{"darmowe", "za darmo", "bezplatnie", "oddam", "gratis", "prezent"},
+	{"darmowe", "za darmo", "bezplatnie", "oddam", "gratis"},
 	{"ksiazka", "ksiazki", "lektura", "czytanie", "powiesc", "podrecznik", "literatura", "komiks", "wiedzmin"},
 	{"muzyka", "koncert", "festiwal", "gitara", "pianino", "instrument", "sluchawki", "audio"},
 	{"bilet", "bilety", "wejsciowka", "karnet", "voucher", "wydarzenie", "teatr", "kino", "mecz"},
@@ -173,6 +173,9 @@ func askGemini(prompt string, timeout time.Duration) (string, bool) {
 		"generationConfig": map[string]interface{}{
 			"temperature":      0.1,
 			"responseMimeType": "application/json",
+			"thinkingConfig": map[string]interface{}{
+				"thinkingBudget": 0,
+			},
 		},
 	}
 	bodyBytes, _ := json.Marshal(payload)
@@ -224,7 +227,7 @@ func callExternalGeminiModeration(text, imageURL, context string) (bool, int, st
 		context, text, imageURL,
 	)
 
-	rawJSON, ok := askGemini(prompt, 5*time.Second)
+	rawJSON, ok := askGemini(prompt, 8*time.Second)
 	if !ok {
 		return true, 0, "", false
 	}
@@ -349,7 +352,7 @@ func callExternalGeminiSearch(query string, listings []ListingItem) ([]SearchRes
 		query, catalog.String(),
 	)
 
-	rawJSON, ok := askGemini(prompt, 5*time.Second)
+	rawJSON, ok := askGemini(prompt, 10*time.Second)
 	if !ok {
 		return nil, false
 	}

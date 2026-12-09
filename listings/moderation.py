@@ -31,7 +31,7 @@ def analyze_content_with_ai(text="", image_url="", context="general"):
         resp = requests.post(
             f"{ai_service_url}/api/v1/moderate",
             json={"text": text or "", "image_url": image_url or "", "context": context},
-            timeout=5
+            timeout=10
         )
         if resp.status_code == 200:
             data = resp.json() or {}
@@ -65,17 +65,17 @@ def semantic_search_with_ai(query, listings_qs):
         {
             "id": item.id,
             "title": item.title,
-            "description": item.description[:500],
+            "description": item.description[:200],
             "category": item.category.name if item.category else "",
         }
-        for item in listings_qs[:200]
+        for item in listings_qs[:120]
     ]
 
     try:
         resp = requests.post(
             f"{ai_service_url}/api/v1/search",
             json={"query": query, "listings": payload_items},
-            timeout=5
+            timeout=12
         )
         if resp.status_code == 200:
             data = resp.json() or {}
