@@ -225,17 +225,49 @@ func askGemini(prompt string, timeout time.Duration) (string, bool) {
 	return cleanJSONMarkdown(geminiOut.Candidates[0].Content.Parts[0].Text), true
 }
 
+func getFreeOpenRouterModels() []string {
+	client := &http.Client{Timeout: 3 * time.Second}
+	resp, err := client.Get("https://" + "openrouter.ai/api/v1/models")
+	if err != nil {
+		return []string{"openrouter/free"}
+	}
+	defer resp.Body.Close()
+
+	var modelsResp struct {
+		Data []struct {
+			ID      string `json:"id"`
+			Pricing struct {
+				Prompt     string `json:"prompt"`
+				Completion string `json:"completion"`
+			} `json:"pricing"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&modelsResp); err != nil {
+		return []string{"openrouter/free"}
+	}
+
+	var free []string
+	for _, m := range modelsResp.Data {
+		if m.Pricing.Prompt == "0" && m.Pricing.Completion == "0" && strings.HasSuffix(m.ID, ":free") {
+			free = append(free, m.ID)
+			if len(free) >= 3 {
+				break
+			}
+		}
+	}
+	if len(free) == 0 {
+		return []string{"openrouter/free"}
+	}
+	return free
+}
+
 func askOpenAI(prompt string, timeout time.Duration) (string, bool) {
 	apiKey := os.Getenv("OPENAI_API_KEY")
 	if apiKey == "" {
 		return "", false
 	}
 
-	freeModels := []string{
-		"google/gemma-3-27b-it:free",
-		"mistralai/mistral-small-3.1-24b-instruct:free",
-		"qwen/qwen3-30b-a3b:free",
-	}
+	freeModels := getFreeOpenRouterModels()
 
 	endpoint := "https://" + "openrouter.ai/api/v1/chat/completions"
 	perModelTimeout := timeout / time.Duration(len(freeModels))
