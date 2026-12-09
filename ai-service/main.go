@@ -193,9 +193,9 @@ func askGemini(prompt string, timeout time.Duration) (string, bool) {
 	}
 	bodyBytes, _ := json.Marshal(payload)
 
-	url := "[https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=](https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=)" + apiKey
+	endpoint := "https://" + "generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=" + apiKey
 	client := &http.Client{Timeout: timeout}
-	resp, err := client.Post(url, "application/json", bytes.NewBuffer(bodyBytes))
+	resp, err := client.Post(endpoint, "application/json", bytes.NewBuffer(bodyBytes))
 	if err != nil {
 		log.Printf("Gemini HTTP error: %v", err)
 		return "", false
@@ -244,7 +244,8 @@ func askOpenAI(prompt string, timeout time.Duration) (string, bool) {
 	}
 	bodyBytes, _ := json.Marshal(payload)
 
-	req, err := http.NewRequest(http.MethodPost, "[https://api.openai.com/v1/chat/completions](https://api.openai.com/v1/chat/completions)", bytes.NewBuffer(bodyBytes))
+	endpoint := "https://" + "api.openai.com/v1/chat/completions"
+	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewBuffer(bodyBytes))
 	if err != nil {
 		return "", false
 	}
