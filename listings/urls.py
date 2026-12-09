@@ -24,6 +24,8 @@ urlpatterns = [
     path('chat/<slug:listing_slug>/<str:username>/', views.chat_thread_view, name='chat_thread'),
     path('chat/<slug:listing_slug>/<str:username>/report/', views.report_conversation, name='report_conversation'),
 
-    # Panel Moderatora
+    # Panel Moderatora i Akcje Administracyjne
     path('moderation/', views.moderator_panel, name='moderator_panel'),
+    path('moderation/user/<int:user_id>/toggle-ban/', views.toggle_user_ban, name='toggle_user_ban'),
+    path('moderation/listing/<slug:slug>/delete/', views.moderator_delete_listing, name='moderator_delete_listing'),
 ]

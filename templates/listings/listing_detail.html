@@ -4,6 +4,21 @@
 <div class="row justify-content-center">
     <div class="col-md-8">
 
+        <!-- Pasek narzędzi Moderatora (widoczny tylko dla user.is_staff) -->
+        {% if user.is_authenticated and user.is_staff %}
+            <div class="alert alert-danger d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-2 mb-4 shadow-sm border-danger">
+                <div>
+                    <strong>🛡️ Tryb Moderatora:</strong> Zarządzanie ofertą użytkownika <strong>{{ listing.owner.username }}</strong>
+                </div>
+                <button type="button"
+                        class="btn btn-danger btn-sm fw-semibold"
+                        data-bs-toggle="modal"
+                        data-bs-target="#modDeleteListingModal">
+                    🗑️ Usuń ogłoszenie (Moderator)
+                </button>
+            </div>
+        {% endif %}
+
         {% if listing.status == 'archived' %}
             <div class="alert alert-secondary text-center fw-bold mb-4 shadow-sm">
                 📦 To ogłoszenie zostało ZARCHIWIZOWANE przez autora.
@@ -144,6 +159,40 @@
         </div>
     </div>
 </div>
+
+<!-- MODAL: Usunięcie ogłoszenia przez Moderatora -->
+{% if user.is_authenticated and user.is_staff %}
+<div class="modal fade" id="modDeleteListingModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow">
+            <div class="modal-header bg-danger text-white border-0">
+                <h5 class="modal-title fw-bold">🛡️ Moderacja: Usuń ogłoszenie</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Zamknij"></button>
+            </div>
+            <form method="POST" action="{% url 'moderator_delete_listing' slug=listing.slug %}">
+                {% csrf_token %}
+                <div class="modal-body p-4">
+                    <p class="mb-3">
+                        Czy na pewno chcesz trwale usunąć ogłoszenie <strong>"{{ listing.title }}"</strong> dodane przez użytkownika <strong>{{ listing.owner.username }}</strong>?
+                    </p>
+                    <div class="mb-2">
+                        <label for="mod_reason" class="form-label small fw-semibold">Powód usunięcia (opcjonalnie):</label>
+                        <input type="text"
+                               class="form-control"
+                               id="mod_reason"
+                               name="mod_reason"
+                               placeholder="Np. Naruszenie regulaminu, duplikat, próba oszustwa...">
+                    </div>
+                </div>
+                <div class="modal-footer border-0 bg-light">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Anuluj</button>
+                    <button type="submit" class="btn btn-danger fw-semibold">Tak, usuń ogłoszenie</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+{% endif %}
 
 {% if listing.main_image %}
 <div class="modal fade" id="imageModal" tabindex="-1" aria-hidden="true">

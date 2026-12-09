@@ -2,8 +2,9 @@ import math
 from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib.auth.decorators import login_required
 from django.contrib import messages
-from django.db.models import Q
+from django.db.models import Q, Count
 from django.contrib.auth.models import User
+from django.contrib.sessions.models import Session
 from django.core.paginator import Paginator
 from django.utils import timezone
 from django.core.mail import send_mail
@@ -22,6 +23,14 @@ def haversine_km(lat1, lon1, lat2, lon2):
     dlambda = math.radians(lon2 - lon1)
     a = math.sin(dphi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(dlambda / 2) ** 2
     return 2 * R * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+
+
+def invalidate_user_sessions(user):
+    """Natychmiast wylogowuje zbanowanego użytkownika ze wszystkich aktywnych sesji."""
+    for session in Session.objects.filter(expire_date__gte=timezone.now()):
+        data = session.get_decoded()
+        if str(data.get('_auth_user_id')) == str(user.id):
+            session.delete()
 
 
 # 1. Wyszukiwarka (klasyczna + semantyczna AI w Go), filtrowanie i paginacja
@@ -109,11 +118,11 @@ def listing_list(request):
         for item in listings_list:
             if item.latitude is not None and item.longitude is not None:
                 dist = haversine_km(selected_location.latitude, selected_location.longitude, item.latitude, item.longitude)
-                if dist <= radius_km or (radius_km == 0 and item.location_ref_id == selected_location.id):
+                if radius_km == -1 or dist <= radius_km or (radius_km == 0 and item.location_ref_id == selected_location.id):
                     item.distance_km = round(dist, 1)
                     filtered_by_distance.append(item)
-            elif item.location.lower() == selected_location.name.lower():
-                item.distance_km = 0.0
+            elif radius_km == -1 or item.location.lower() == selected_location.name.lower():
+                item.distance_km = 0.0 if item.location.lower() == selected_location.name.lower() else None
                 filtered_by_distance.append(item)
         listings_list = filtered_by_distance
 
@@ -583,6 +592,21 @@ def moderator_panel(request):
         messages.error(request, "Brak uprawnień moderatora.")
         return redirect('listing_list')
 
+    active_tab = request.GET.get('tab', 'reports')
+    user_query = request.GET.get('user_q', '').strip()
+    user_status = request.GET.get('user_status', 'all')
+
+    # Baza użytkowników z liczbą ogłoszeń
+    users_qs = User.objects.annotate(listings_count=Count('listings')).order_by('-date_joined')
+    if user_query:
+        users_qs = users_qs.filter(Q(username__icontains=user_query) | Q(email__icontains=user_query))
+    if user_status == 'active':
+        users_qs = users_qs.filter(is_active=True)
+    elif user_status == 'banned':
+        users_qs = users_qs.filter(is_active=False)
+    elif user_status == 'staff':
+        users_qs = users_qs.filter(is_staff=True)
+
     reports = AbuseReport.objects.select_related('reporter', 'reported_user', 'listing').all()
     selected_report = None
     thread_messages = []
@@ -605,8 +629,9 @@ def moderator_panel(request):
         if action == 'ban_user':
             rep.reported_user.is_active = False
             rep.reported_user.save()
+            invalidate_user_sessions(rep.reported_user)
             rep.status = 'resolved_banned'
-            messages.success(request, f"Użytkownik {rep.reported_user.username} został zablokowany.")
+            messages.success(request, f"Użytkownik {rep.reported_user.username} został zablokowany i wylogowany.")
         elif action == 'delete_content':
             PrivateMessage.objects.filter(
                 listing=rep.listing,
@@ -623,7 +648,61 @@ def moderator_panel(request):
         return redirect('moderator_panel')
 
     return render(request, 'listings/moderator_panel.html', {
+        'active_tab': active_tab,
         'reports': reports,
         'selected_report': selected_report,
         'thread_messages': thread_messages,
+        'users_list': users_qs,
+        'user_query': user_query,
+        'user_status': user_status,
+        'total_users_count': User.objects.count(),
+        'banned_users_count': User.objects.filter(is_active=False).count(),
     })
+
+
+@login_required
+def toggle_user_ban(request, user_id):
+    if not request.user.is_staff:
+        messages.error(request, "Brak uprawnień moderatora.")
+        return redirect('listing_list')
+
+    if request.method == 'POST':
+        target_user = get_object_or_404(User, id=user_id)
+        if target_user == request.user:
+            messages.error(request, "Nie możesz zbanować własnego konta.")
+            return redirect('/moderation/?tab=users')
+        if target_user.is_superuser and not request.user.is_superuser:
+            messages.error(request, "Nie możesz zbanować superadministratora.")
+            return redirect('/moderation/?tab=users')
+
+        target_user.is_active = not target_user.is_active
+        target_user.save(update_fields=['is_active'])
+
+        if not target_user.is_active:
+            invalidate_user_sessions(target_user)
+            messages.warning(request, f"Użytkownik {target_user.username} został ZBANOWANY i wylogowany ze wszystkich sesji.")
+        else:
+            messages.success(request, f"Użytkownik {target_user.username} został ODBANOWANY.")
+
+    return redirect('/moderation/?tab=users')
+
+
+@login_required
+def moderator_delete_listing(request, slug):
+    if not request.user.is_staff:
+        messages.error(request, "Brak uprawnień moderatora.")
+        return redirect('listing_detail', slug=slug)
+
+    listing = get_object_or_404(Listing, slug=slug)
+    if request.method == 'POST':
+        title = listing.title
+        owner_name = listing.owner.username
+        reason = request.POST.get('mod_reason', '').strip()
+        listing.delete()
+        msg = f'Moderator usunął ogłoszenie "{title}" (autor: {owner_name}).'
+        if reason:
+            msg += f' Powód: {reason}'
+        messages.warning(request, msg)
+        return redirect('listing_list')
+
+    return redirect('listing_detail', slug=slug)
