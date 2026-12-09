@@ -232,7 +232,7 @@ func askOpenAI(prompt string, timeout time.Duration) (string, bool) {
 	}
 
 	payload := map[string]interface{}{
-		"model":       "openrouter/free",
+		"model":       "meta-llama/llama-3.3-70b-instruct:free",
 		"temperature": 0.1,
 		"messages": []map[string]string{
 			{"role": "system", "content": "Odpowiadasz wyłącznie poprawnym obiektem JSON zgodnym ze schematem z polecenia. Nie dodawaj żadnego tekstu poza JSON."},
@@ -248,6 +248,8 @@ func askOpenAI(prompt string, timeout time.Duration) (string, bool) {
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+apiKey)
+	req.Header.Set("HTTP-Referer", "https://system-ogloszeniowy.onrender.com")
+	req.Header.Set("X-Title", "System Ogloszeniowy AI")
 
 	client := &http.Client{Timeout: timeout}
 	resp, err := client.Do(req)
@@ -271,7 +273,7 @@ func askOpenAI(prompt string, timeout time.Duration) (string, bool) {
 		} `json:"choices"`
 	}
 	if err := json.Unmarshal(rawResp, &openAIOut); err != nil || len(openAIOut.Choices) == 0 {
-		log.Printf("OpenRouter JSON parse error: %v", err)
+		log.Printf("OpenRouter JSON parse error (status=%d): %v | raw=%s", resp.StatusCode, err, string(rawResp))
 		return "", false
 	}
 
@@ -280,11 +282,11 @@ func askOpenAI(prompt string, timeout time.Duration) (string, bool) {
 
 // askAI próbuje najpierw Google Gemini, a w razie błędu/503 przełącza się na OpenAI
 func askAI(prompt string) (string, string, bool) {
-	if res, ok := askGemini(prompt, 4500*time.Millisecond); ok {
+	if res, ok := askGemini(prompt, 8000*time.Millisecond); ok {
 		return res, "gemini", true
 	}
-	if res, ok := askOpenAI(prompt, 5500*time.Millisecond); ok {
-		return res, "openai", true
+	if res, ok := askOpenAI(prompt, 4000*time.Millisecond); ok {
+		return res, "openrouter", true
 	}
 	return "", "fallback-go", false
 }
